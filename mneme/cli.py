@@ -4,6 +4,7 @@
 """
 import importlib
 import sys
+from pathlib import Path
 
 COMMANDS = {
     "record": "mneme.capture:record_main",   # codex2 (T015)
@@ -25,7 +26,24 @@ COMMANDS = {
 }
 
 
+def child_command(module, *args):
+    launcher = Path(__file__).resolve().parents[1] / "mneme_plugin.py"
+    if Path(sys.argv[0]).resolve() == launcher:
+        worker_args = ("hook-worker", *args) if module == "mneme.hooks" else args
+        return [sys.executable, "-I", "-B", str(launcher), *worker_args]
+    return [sys.executable, "-m", module, *args]
+
+
+def utf8_stdio() -> None:
+    """Use UTF-8 for stdin/stdout/stderr regardless of the OS locale (e.g. cp949 on Korean Windows)."""
+    for name in ("stdin", "stdout", "stderr"):
+        stream = getattr(sys, name, None)
+        if stream is not None and hasattr(stream, "reconfigure") and (stream.encoding or "").lower().replace("-", "") != "utf8":
+            stream.reconfigure(encoding="utf-8", errors="strict" if name == "stdin" else "replace")
+
+
 def main(argv=None) -> int:
+    utf8_stdio()
     argv = sys.argv[1:] if argv is None else argv
     if not argv or argv[0] not in COMMANDS:
         print("usage: mneme {" + ",".join(COMMANDS) + "} ...", file=sys.stderr)

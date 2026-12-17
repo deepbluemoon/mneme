@@ -13,25 +13,37 @@ from .signals import codex_home
 from .store import LegacySchemaError, active_number, check_snapshot_schema
 
 
+def claude_settings_path() -> Path:
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude").expanduser() / "settings.json"
+
+
+def mneme_plugin_enabled(settings) -> bool:
+    plugins = settings.get("enabledPlugins") if isinstance(settings, dict) else None
+    return isinstance(plugins, dict) and any(k.startswith("mneme@") and v is True for k, v in plugins.items())
+
+
 def _capture_status(channel: str) -> str:
     if channel == "codex":
+        from .mcp_install import codex_plugin_enabled
+
         config = codex_home() / "hooks.json"
+        if codex_plugin_enabled(config.with_name("config.toml")):
+            # Codex verifies trust against installed hook content at runtime.
+            return "unknown"
     elif channel == "cursor":
         config = Path.home() / ".cursor/hooks.json"
     else:
-        config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "settings.json"
+        config = claude_settings_path()
     try:
         settings = json.loads(config.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return "none"
     except (OSError, ValueError, RecursionError):
         return "unknown"
+    if channel == "claude-code" and mneme_plugin_enabled(settings):
+        return "active"
     if not isinstance(settings, dict) or not isinstance(hooks := settings.get("hooks", {}), dict):
         return "unknown"
-    # The Claude Code plugin ships the same hooks in hooks/hooks.json, outside settings.json.
-    plugins = settings.get("enabledPlugins") if channel == "claude-code" else None
-    if isinstance(plugins, dict) and any(k.startswith("mneme@") and v is True for k, v in plugins.items()):
-        return "active"
     if channel == "cursor":
         hooks = {"beforeSubmitPrompt": hooks.get("beforeSubmitPrompt")}
     for groups in hooks.values():

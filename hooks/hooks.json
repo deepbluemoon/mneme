@@ -5,9 +5,31 @@
         "hooks": [
           {
             "type": "command",
-            "timeout": 10,
-            "command": "( mneme import --all --incremental; mneme ingest --once; mneme compact --auto ) </dev/null >/dev/null 2>&1 & mneme hook claude-code session-start --source cli",
+            "async": true,
+            "command": "python3",
+            "args": [
+              "-I",
+              "-B",
+              "${CLAUDE_PLUGIN_ROOT}/mneme_plugin.py",
+              "maintenance"
+            ],
             "onFailure": "continue"
+          },
+          {
+            "type": "command",
+            "timeout": 10,
+            "command": "python3",
+            "onFailure": "continue",
+            "args": [
+              "-I",
+              "-B",
+              "${CLAUDE_PLUGIN_ROOT}/mneme_plugin.py",
+              "hook",
+              "claude-code",
+              "session-start",
+              "--source",
+              "cli"
+            ]
           }
         ]
       }
@@ -18,8 +40,18 @@
           {
             "type": "command",
             "timeout": 5,
-            "command": "mneme hook claude-code user-prompt-submit --source cli",
-            "onFailure": "continue"
+            "command": "python3",
+            "onFailure": "continue",
+            "args": [
+              "-I",
+              "-B",
+              "${CLAUDE_PLUGIN_ROOT}/mneme_plugin.py",
+              "hook",
+              "claude-code",
+              "user-prompt-submit",
+              "--source",
+              "cli"
+            ]
           }
         ]
       }
@@ -30,8 +62,18 @@
           {
             "type": "command",
             "timeout": 5,
-            "command": "mneme hook claude-code pre-tool-use --source cli",
-            "onFailure": "continue"
+            "command": "python3",
+            "onFailure": "continue",
+            "args": [
+              "-I",
+              "-B",
+              "${CLAUDE_PLUGIN_ROOT}/mneme_plugin.py",
+              "hook",
+              "claude-code",
+              "pre-tool-use",
+              "--source",
+              "cli"
+            ]
           }
         ],
         "matcher": "Agent|Task"

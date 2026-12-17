@@ -6,6 +6,7 @@ import subprocess
 import sys
 
 from . import inbox
+from .cli import child_command
 from .envelope import MAX_LINE, json_object, make_envelope, uuid7, validate
 from .redact import redact_envelope
 from .store import record_metadata
@@ -34,7 +35,7 @@ def record(envelope: dict) -> str:
 
 def request_ingest() -> None:
     if os.environ.get("MNEME_LIVE_INGEST") != "off":
-        subprocess.Popen([sys.executable, "-m", "mneme.cli", "ingest", "--once"],
+        subprocess.Popen(child_command("mneme.cli", "ingest", "--once"),
                          start_new_session=True, stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 

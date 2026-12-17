@@ -82,6 +82,24 @@ def test_preserves_existing_codex_approval(clients, tmp_path, capsys, approval, 
     assert not list(path.parent.glob("*.bak"))
 
 
+@pytest.mark.parametrize("enabled", [True, False])
+def test_setup_uses_enabled_codex_plugin_instead_of_registering_again(clients, capsys, enabled):
+    path = clients["codex"]
+    path.parent.mkdir()
+    original = f'[plugins."mneme@mneme"]\nenabled = {str(enabled).lower()}\n'
+    path.write_text(original)
+    assert main(["setup", "--yes", "--json"]) == 0
+    result = json.loads(capsys.readouterr().out)["mcp"]["codex"]
+    if enabled:
+        assert result == {"status": "skipped", "reason": "plugin"}
+        assert path.read_text() == original and not list(path.parent.glob("*.bak"))
+    else:
+        assert result == {"status": "added"}
+        assert "mneme" in tomllib.loads(path.read_text())["mcp_servers"]
+    assert main(["status", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["capture"]["codex"] == ("unknown" if enabled else "none")
+
+
 def test_install_asks_per_client_and_skips_absent_clients(clients, monkeypatch, capsys):
     claude, codex, cursor, vscode = clients.values()
     claude.write_bytes(b'{"secret":"fake-config-secret"}')
@@ -105,6 +123,33 @@ def test_setup_consent_is_independent_of_history(clients, tmp_path, monkeypatch,
     assert result["mcp"]["claude-code"]["status"] == "added"
     assert result["mcp"]["codex"]["status"] == "skipped"
     assert not clients["codex"].exists()
+
+
+@pytest.mark.parametrize("args", [["setup", "--yes", "--json"], ["install", "mcp"]])
+def test_enabled_plugins_skip_manual_mcp_registration(clients, tmp_path, monkeypatch, capsys, args):
+    custom = tmp_path / "custom-claude"
+    custom.mkdir()
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(custom))
+    (custom / "settings.json").write_text('{"enabledPlugins":{"mneme@local":true}}')
+    default_settings = tmp_path / ".claude" / "settings.json"
+    default_settings.parent.mkdir()
+    default_settings.write_text('{"enabledPlugins":{"mneme@local":false}}')
+    codex = clients["codex"]
+    codex.parent.mkdir()
+    original = '[plugins."mneme@mneme"]\nenabled = true\n'
+    codex.write_text(original)
+    _answer(monkeypatch, "")
+
+    assert main(args) == 0
+    output = capsys.readouterr()
+    assert "claude-code skipped (plugin)" in output.out + output.err
+    assert "codex skipped (plugin)" in output.out + output.err
+    assert "[y/N]" not in output.out + output.err
+    if "--json" in args:
+        results = json.loads(output.out)["mcp"]
+        assert results["claude-code"] == results["codex"] == {"status": "skipped", "reason": "plugin"}
+    assert not (custom / ".claude.json").exists()
+    assert codex.read_text() == original and not list(codex.parent.glob("*.bak"))
 
 
 @pytest.mark.parametrize(("name", "data", "status"), [

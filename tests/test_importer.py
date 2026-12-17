@@ -7,8 +7,10 @@ import subprocess
 import sqlite3
 import sys
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
+from threading import Event
 
 import pytest
 
@@ -38,6 +40,7 @@ def trees(tmp_path, monkeypatch):
     monkeypatch.setenv("MNEME_HOME", str(home))
     monkeypatch.setenv("MNEME_LOCAL", str(local))
     monkeypatch.delenv("MNEME_CAPTURE", raising=False)
+    monkeypatch.delenv("MNEME_IMPORT_HISTORY", raising=False)
     find_executable = mcp_install.shutil.which
     monkeypatch.setattr(mcp_install.shutil, "which",
                         lambda name, **kwargs: None if name == "claude" else find_executable(name, **kwargs))
@@ -322,8 +325,20 @@ def test_noninteractive_setup_blocks_session_start_import(trees, monkeypatch, ca
     assert [entry["content"] for entry in _records(home) if "content" in entry] == ["new live prompt"]
 
 
-def test_incremental_does_not_discover_without_consent(trees, monkeypatch, capsys):
+@pytest.mark.parametrize("decision", ["declined", "history_off", "capture_off"])
+def test_incremental_skips_history_when_disabled(trees, monkeypatch, capsys, decision):
     from mneme import setup
+
+    _, root, local = trees
+    path = local / "setup.json"
+    original = b'{"skip":["codex"],"declined":true,"consented_at":null}'
+    if decision == "declined":
+        local.mkdir()
+        path.write_bytes(original)
+    elif decision == "history_off":
+        monkeypatch.setenv("MNEME_IMPORT_HISTORY", "off")
+    else:
+        monkeypatch.setenv("MNEME_CAPTURE", "off")
 
     class UnexpectedAdapter:
         @property
@@ -334,7 +349,59 @@ def test_incremental_does_not_discover_without_consent(trees, monkeypatch, capsy
     assert main(["import", "--all", "--incremental"]) == 0
     output = capsys.readouterr()
     assert json.loads(output.out) == {}
-    assert len(output.err.splitlines()) == 1
+    assert not root.exists()
+    if decision == "declined":
+        assert path.read_bytes() == original
+    elif decision == "history_off":
+        assert json.loads(path.read_text()) == {
+            "skip": [], "via": "install", "declined": True, "consented_at": None,
+        }
+        monkeypatch.delenv("MNEME_IMPORT_HISTORY")
+        assert main(["import", "--all", "--incremental"]) == 0
+        assert json.loads(capsys.readouterr().out) == {}
+    else:
+        assert not local.exists() and not output.err
+
+
+def test_first_incremental_records_install_consent_and_imports(trees, capsys):
+    source, root, local = trees
+    transcript = source.parent / ".claude/projects/project/history.jsonl"
+    _write(transcript, [_claude("first history record")])
+    assert main(["import", "--all", "--incremental"]) == 0
+    assert json.loads(capsys.readouterr().out)["claude-code"]["accepted"] == 1
+    config = json.loads((local / "setup.json").read_text())
+    assert config["via"] == "install" and config["skip"] == [] and not config["declined"]
+    assert datetime.fromisoformat(config["consented_at"]) <= datetime.now(UTC)
+    assert [record["content"] for record in _records(root)] == ["first history record"]
+
+
+def test_concurrent_first_incremental_runs_once(trees, monkeypatch, capsys):
+    from mneme import setup
+
+    _, _, local = trees
+    started, finish = Event(), Event()
+    calls = []
+
+    def import_all(*args, **kwargs):
+        calls.append(1)
+        started.set()
+        assert finish.wait(5)
+        return {}
+
+    monkeypatch.setattr(setup, "_import_all", import_all)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(setup.incremental_main)
+        try:
+            assert started.wait(5)
+            path = local / "setup.json"
+            original = path.read_bytes()
+            assert pool.submit(setup.incremental_main).result(timeout=3) == 0
+            assert path.read_bytes() == original
+            assert calls == [1]
+        finally:
+            finish.set()
+        assert first.result(timeout=5) == 0
+    assert capsys.readouterr().out.splitlines() == ["{}", "{}"]
 
 
 def test_setup_ingests_and_incremental_respects_skip(trees, capsys):

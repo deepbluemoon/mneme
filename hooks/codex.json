@@ -1,0 +1,26 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 10,
+            "command": "sh \"${PLUGIN_ROOT}/hooks/run-codex.sh\" session-start"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 5,
+            "command": "sh \"${PLUGIN_ROOT}/hooks/run-codex.sh\" user-prompt-submit"
+          }
+        ]
+      }
+    ]
+  }
+}

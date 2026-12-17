@@ -1,0 +1,22 @@
+{
+  "mcpServers": {
+    "mneme": {
+      "command": "sh",
+      "args": [
+        "./hooks/run-codex.sh",
+        "mcp"
+      ],
+      "cwd": ".",
+      "env_vars": [
+        "MNEME_CAPTURE",
+        "MNEME_HOME",
+        "MNEME_LOCAL",
+        "MNEME_IMPORT_HISTORY",
+        "MNEME_EXCLUDED_SESSIONS",
+        "MNEME_LIVE_INGEST",
+        "CODEX_HOME"
+      ],
+      "default_tools_approval_mode": "approve"
+    }
+  }
+}

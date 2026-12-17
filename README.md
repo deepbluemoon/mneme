@@ -1,13 +1,14 @@
+**English** | [한국어](README.ko.md)
+
 <div align="center">
 
 <img src="assets/icon.png" width="128" alt="mneme">
 
 # mneme
 
-**여러 코딩 에이전트를 오가도, 나를 기억하는 맥락은 하나로.**
+**Carry your working context across coding agents.**
 
-Claude Code · Codex · Cursor · agy에 입력한 프롬프트를 로컬에 모으고,<br>
-요약과 **작업 방식 지침**으로 압축해 새 세션마다 다시 넣어 줍니다.
+mneme collects prompts from Claude Code, Codex, Cursor, and agy on your device. It turns them into summaries and **working preferences** that follow you into new sessions.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-3b82f6.svg)](LICENSE)
 ![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3b82f6.svg)
@@ -15,214 +16,230 @@ Claude Code · Codex · Cursor · agy에 입력한 프롬프트를 로컬에 모
 ![Claude Code plugin](https://img.shields.io/badge/Claude_Code-plugin-d97757.svg)
 ![MCP](https://img.shields.io/badge/MCP-5_tools-111827.svg)
 
-[빠른 시작](#-빠른-시작) · [동작 방식](#-동작-방식) · [사용법](#-사용법) · [지원 도구](#-지원-도구) · [개인정보](#-개인정보) · [문제 해결](#-문제-해결)
-
 </div>
 
-> **English** — mneme collects the prompts you type into different coding agents (Claude Code, Codex, Cursor, agy, VS Code Chat, Copilot CLI) into a local SQLite store, compacts them into a short summary and a "how this person works" guide, and injects that context into every new session. Other agents can search your past prompts through a local MCP server. The store is local files (`~/mneme-home` by default, optionally a cloud-drive folder you choose); loaded context and, during compaction, the records being summarized are sent to the models you use ([privacy](#-개인정보)). Docs are currently Korean only.
+## Install in one line
 
----
+> **Before installing a plugin or hook.** Installation counts as consent to import past agent records on the first session start. Set `MNEME_IMPORT_HISTORY=off` before the first launch to skip that import, or `MNEME_CAPTURE=off` to stop all capture. Use `mneme setup` to choose tools individually. Core, retrieved records, and records selected for compaction go to the models you use. Standalone CLI and skill-only installations do not enable hooks. See [Privacy](#-privacy).
 
-## ✨ 이런 걸 해 줍니다
+**Claude Code** — Run these two commands in order inside Claude Code.
 
-- **🧠 새 세션이 나를 압니다** — 세션을 시작하면 작업 방식 지침, 요약, 최근 작업 기록(Core)이 자동으로 들어갑니다.
-- **🔀 도구를 바꿔도 이어집니다** — Claude Code에서 하던 일을 Codex에서 열어도 같은 맥락을 씁니다.
-- **📥 설치하면 과거도 가져옵니다** — 이 기기에 남은 에이전트 기록을 훑어, 동의하면 한 번에 모읍니다.
-- **🗜️ 쌓일수록 압축합니다** — 원본이 40만 토큰을 넘으면 오래된 것부터 나눠 요약합니다. 원본은 지우지 않습니다.
-- **🔎 잊은 것은 찾아봅니다** — 압축에서 빠진 옛 내용은 에이전트가 MCP `search`로 직접 찾습니다.
-- **🔒 내 기기에 저장합니다** — 표준 라이브러리만 쓰는 로컬 SQLite. 기록 전에 비밀값을 가립니다.
-
-## 🚀 빠른 시작
-
-필요한 것: Python 3.11+, macOS(Linux·Windows는 일부 가져오기 어댑터가 동작하지 않을 수 있음), 압축 요약에 쓸 `claude` CLI([바꿀 수 있음](#-설정)).
-
-**1. CLI 설치**
-
-```bash
-uv tool install git+https://github.com/deepbluemoon/mneme
-# 또는: pipx install git+https://github.com/deepbluemoon/mneme
-```
-
-**2. Claude Code 플러그인** — 스킬과 훅이 함께 설치됩니다.
-
-```
+```text
 /plugin marketplace add deepbluemoon/mneme
+```
+
+```text
 /plugin install mneme@mneme
 ```
 
-**3. 처음 설정**
+**Codex**
 
-```bash
-mneme setup
+```sh
+codex plugin marketplace add deepbluemoon/mneme && codex plugin add mneme@mneme
 ```
 
-도구를 훑어 보여 주고 → 과거 기록 가져오기에 동의를 받고 → 도구마다 MCP 서버 등록 여부를 묻습니다. 끝나면 Claude Code나 Codex를 새로 켜세요.
+**Skills CLI** — Install the skill instructions.
+
+```sh
+npx skills add deepbluemoon/mneme --skill mneme
+```
+
+**Standalone CLI**
+
+```sh
+uv tool install git+https://github.com/deepbluemoon/mneme
+```
+
+[Quick start](#-quick-start) · [How it works](#-how-it-works) · [Usage](#-usage) · [Supported tools](#-supported-tools) · [Privacy](#-privacy) · [Troubleshooting](#-troubleshooting)
+
+[Detailed import and upgrade guide (Korean)](docs/USAGE.md)
+
+---
+
+## ✨ What mneme does
+
+- **Start with context.** New sessions receive Core, which contains working preferences, summaries, and recent records.
+- **Switch agents without losing your place.** Claude Code and Codex can use the same store.
+- **Bring in earlier prompts.** The first session after installation imports history from supported tools.
+- **Summarize as records accumulate.** mneme summarizes older records in batches when uncompacted records exceed 400,000 tokens and retains the originals.
+- **Find details when you need them.** Agents can search older prompts with MCP.
+- **Keep storage local.** mneme uses SQLite through Python's standard library and redacts known secret patterns before writing.
+
+## 🚀 Quick start
+
+- The **Claude Code plugin** includes the skill, capture hooks, and local MCP. It needs `python3` version 3.11 or later on PATH.
+- The **Codex plugin** includes the same components. It needs `uv`, Python 3.11 or later, and a POSIX shell. After installation, review and trust the hooks in `/hooks`, then start a new session.
+- Both plugins run their bundled code for capture and MCP. Install the standalone CLI if you want to run `mneme` commands in a terminal. The skills CLI installs the skill instructions only.
+- The first SessionStart imports previous records in the background when no decision has been saved. Run the optional `mneme setup` to choose which tools to import. Start your agent with `MNEME_IMPORT_HISTORY=off` to skip history import while continuing to capture new prompts.
 
 <details>
-<summary><b>Codex · Cursor · 직접 설정</b></summary>
+<summary><b>Cursor and manual hook setup</b></summary>
 
-**Codex** — 훅 설정을 출력해 `~/.codex/hooks.json`에 넣고, 스킬 폴더를 복사합니다.
+Install the CLI, preview the appropriate hooks, and merge the output into your user settings.
 
-```bash
-mneme install codex --dry-run      # 출력된 hooks를 ~/.codex/hooks.json에 병합
-git clone https://github.com/deepbluemoon/mneme /tmp/mneme
-mkdir -p ~/.agents/skills && cp -r /tmp/mneme/skills/mneme ~/.agents/skills/
-```
+| Tool | Preview command | Settings file |
+|---|---|---|
+| Claude Code | `mneme install claude-code --dry-run` | `~/.claude/settings.json` |
+| Codex | `mneme install codex --dry-run` | `~/.codex/hooks.json` |
+| Cursor | `mneme install cursor --dry-run` | `~/.cursor/hooks.json` |
 
-**Cursor** — `mneme install cursor --dry-run` 출력을 `~/.cursor/hooks.json`에 넣습니다(프롬프트 기록만).
-
-**Claude Code를 플러그인 없이** — `mneme install claude-code --dry-run` 출력을 `~/.claude/settings.json`의 `hooks`에 병합합니다. 플러그인과 함께 쓰면 훅이 두 번 실행되니 하나만 쓰세요.
+Choose either the plugin hooks or manually registered hooks for each client to avoid recording twice. Review and trust Codex hooks in `/hooks`. Import availability depends on your tool and OS. Automatic compaction uses the `claude` CLI by default. See [Configuration](#-configuration) to choose another summarizer.
 
 </details>
 
 <details>
-<summary><b><code>mneme setup</code>이 하는 일 자세히</b></summary>
+<summary><b>What the optional <code>mneme setup</code> does</b></summary>
 
-1. 이 기기에서 찾은 도구를 '가져올 수 있음 / 찾았지만 미지원 / 기록 없음'으로 보여 줍니다.
-2. 동의하면 지원 도구의 과거 기록을 모두 가져와 적재합니다(`--skip <도구>`로 뺄 수 있음). 거절하면 지금부터만 기록합니다.
-3. 도구마다 MCP 서버 등록 여부를 묻습니다. 등록 전에 설정 파일을 같은 폴더에 백업하고, 같은 이름의 다른 항목은 덮어쓰지 않습니다.
-   - Claude Code는 `claude` 명령이 있으면 `claude mcp add --scope user`로 등록합니다.
-   - Codex에는 mneme 도구를 승인 없이 쓰는 줄(`default_tools_approval_mode = "approve"`)을 함께 넣습니다. 이미 등록된 항목에 이 줄이 없으면 덮어쓰지 않고 `approval_missing`으로 알립니다.
+1. Lists the tools it finds and shows whether they have importable history.
+2. Imports and ingests supported history if you agree. Use `--skip <tool>` to exclude a tool. Declining keeps capture for new prompts.
+3. Offers to register MCP per tool. Setup skips Claude Code and Codex when their mneme plugin is enabled. For manual registration, it backs up existing settings and reports conflicting entries.
+   - For Claude Code, setup uses `claude mcp add --scope user` when the executable is available and supported.
+   - For new manual Codex registrations, setup adds `default_tools_approval_mode = "approve"`. For a matching entry that lacks this setting, it reports `approval_missing` and preserves the entry.
 
-비대화식으로는 `mneme setup --yes`(과거 기록 가져오기와 발견된 도구의 MCP 등록에 모두 동의).
+Use `mneme setup --yes` to accept import and MCP registration noninteractively. `MNEME_IMPORT_HISTORY=off` still skips history import.
 
 </details>
 
-## 🔁 동작 방식
+## 🔁 How it works
 
 ```mermaid
 flowchart LR
-    subgraph agents["코딩 에이전트"]
+    subgraph agents["Coding agents"]
         A1["Claude Code"]
         A2["Codex"]
         A3["Cursor · agy · VS Code"]
     end
-    A1 & A2 -- "훅: 프롬프트 즉시 기록" --> I[("inbox")]
-    A3 -- "기록 파일 증분 가져오기" --> I
+    A1 & A2 -- "Hooks capture prompts as you send them" --> I[("Inbox")]
+    A3 -- "Incremental history import" --> I
     I --> DB[("agentN.db<br>SQLite")]
-    DB -- "40만 토큰 초과 시<br>map-reduce 요약" --> C["요약 +<br>작업 방식 지침"]
+    DB -- "Map-reduce summarization<br>above 400,000 tokens" --> C["Summaries +<br>working preferences"]
     C --> CORE["Core"]
     DB --> CORE
-    CORE -- "SessionStart 훅" --> A1 & A2
+    CORE -- "SessionStart hook" --> A1 & A2
     DB -. "MCP: search · timeline · get_records" .-> agents
 ```
 
-| 시점 | 하는 일 |
+| When | What happens |
 |---|---|
-| 설치할 때 한 번 | 기록을 훑고, 동의를 받아 과거 프롬프트를 모두 가져온다. MCP 등록 여부를 묻는다. |
-| 프롬프트를 보낼 때 | 훅이 그 프롬프트를 바로 기록한다(Claude Code, Codex, Cursor). |
-| 세션을 시작할 때 | Core를 맥락으로 넣고, 뒤에서 다른 도구 기록을 증분으로 가져와 적재한다. |
-| 기록이 쌓이면 | 미압축 원본이 40만 토큰을 넘으면 오래된 것부터 나눠 요약한다. 한 DB에서 두 번 압축하면 다음 DB로 넘어간다. |
-| 필요할 때 | 에이전트가 MCP 도구로 압축 때 빠진 옛 내용을 직접 찾는다. |
+| First session after installation | mneme records consent and imports history if no decision exists. It shows a one-time notice with Core. |
+| When you send a prompt | A hook records the prompt in Claude Code, Codex, or Cursor. |
+| At session start | Claude Code and Codex receive Core. Background maintenance imports and ingests new history. |
+| As records accumulate | mneme summarizes older records when uncompacted records exceed 400,000 tokens and rolls over after two successful compactions in a database. |
+| When an agent needs detail | MCP tools retrieve older records that were left out of summaries. |
 
-## 🛠️ 사용법
+## 🛠️ Usage
 
-대부분 자동입니다. 직접 쓸 수 있는 명령:
+Most operations run automatically. With the standalone CLI installed, you can run these commands directly.
 
-| 명령 | 하는 일 |
+| Command | What it does |
 |---|---|
-| `mneme status` | 저장소·대기열·도구별 수집 상태 |
-| `mneme context --profile cloud` | 지금 넣어 주는 Core 보기(로컬 모델은 `--profile local`) |
-| `mneme search "<검색어>"` | 과거 기록 본문 검색 |
-| `mneme timeline --session-id <id>` / `--work-date <YYYY-MM-DD>` | 한 세션·하루의 기록을 시간순으로 |
-| `mneme get <참조 JSON> ...` | search·timeline 결과의 참조로 원본 기록 꺼내기 |
-| `mneme record --actor orchestrator --content "..."` | 훅이 없는 경로(다른 터미널, 작업 파일)로 보낸 지시를 기록 |
-| `mneme compact --dry-run` | 압축 대상과 조각 수 미리보기 |
-| `mneme verify` / `mneme doctor` | 저장소 점검 |
-| `mneme rebuild --apply` | inbox에서 DB 다시 만들기(스키마 업그레이드 뒤) |
+| `mneme status` | Show the store, queue, and capture status per tool. |
+| `mneme context --profile cloud` | View Core. Use `--profile local` for a local model. |
+| `mneme search "<query>"` | Search the body of past records. |
+| `mneme timeline --session-id <id>` or `mneme timeline --work-date <YYYY-MM-DD>` | List a session or day's records in time order. |
+| `mneme get <reference JSON> ...` | Read records by reference from search or timeline results. |
+| `mneme record --actor orchestrator --content "..."` | Record instructions sent through a route without a hook, such as another terminal or a task file. |
+| `mneme compact --dry-run` | Preview eligible records and the number of chunks. |
+| `mneme verify` or `mneme doctor` | Check the store. |
+| `mneme rebuild --apply` | Rebuild the database from the inbox, for example after a schema upgrade. |
 
-### MCP 도구
+### MCP tools
 
-| 도구 | 하는 일 |
+| Tool | What it does |
 |---|---|
-| `context` | Core 불러오기 |
-| `search` | 과거 기록 본문 검색 |
-| `timeline` | 세션·날짜·기준 기록 주변을 시간순으로 |
-| `get_records` | search·timeline 결과의 참조로 원본 꺼내기(최대 10건) |
-| `record` | 훅이 없는 도구에서 프롬프트나 지시를 기록 |
+| `context` | Load Core. |
+| `search` | Search the body of older records. |
+| `timeline` | List records around an anchor, within a session, or for a date. |
+| `get_records` | Read up to 10 records by reference from search or timeline results. |
+| `record` | Record a prompt or instruction from a tool without a hook. |
 
-등록만 따로 하려면 `mneme install mcp`(미리보기는 `--dry-run`).
+Claude Code and Codex plugins include MCP. For manual registration, use `mneme install mcp` or preview with `--dry-run`.
 
-### 기록하지 않기
+### Skip capture or import
 
-| 범위 | 방법 |
+| Scope | What to do |
 |---|---|
-| 프롬프트 하나 | 첫 줄에 `#nomneme` |
-| 세션 전체 | `MNEME_CAPTURE=off`로 에이전트 실행 |
-| 특정 세션 id | `MNEME_EXCLUDED_SESSIONS`에 줄바꿈으로 나열 |
+| Past history | Start the agent with `MNEME_IMPORT_HISTORY=off`. New prompts are still captured. |
+| One prompt | Put `#nomneme` on the first line. |
+| An entire session | Start the agent with `MNEME_CAPTURE=off`. |
+| Specific session IDs | List full IDs, one per line, in `MNEME_EXCLUDED_SESSIONS`. |
 
-## 🧩 지원 도구
+## 🧩 Supported tools
 
-| 도구 | 과거 기록 | 실시간 기록 | Core 주입 |
+| Tool | History import | Live capture | Core |
 |---|:---:|:---:|:---:|
-| Claude Code | ✅ | ✅ 훅 | ✅ SessionStart |
-| Codex | ✅ | ✅ 훅 | ✅ SessionStart |
-| Cursor | ✅ | ✅ 훅 | MCP |
-| agy (Antigravity CLI) | ✅ | 증분 가져오기 | MCP · 셸 |
-| VS Code Chat · Copilot CLI | ✅ | 증분 가져오기 | MCP |
-| Antigravity IDE | 찾기만 | MCP `record` | MCP |
-| Ollama · ChatGPT/Claude 데스크톱 | — | — | — |
+| Claude Code | ✅ | ✅ Hook | ✅ SessionStart |
+| Codex | ✅ | ✅ Hook | ✅ SessionStart |
+| Cursor | ✅ | ✅ Hook | MCP |
+| agy (Antigravity CLI) | ✅ | Incremental import | MCP · shell |
+| VS Code Chat · Copilot CLI | ✅ | Incremental import | MCP |
+| Antigravity IDE | Detection only | MCP `record` | MCP |
+| Ollama · ChatGPT/Claude desktop | — | — | — |
 
-증분 가져오기는 Claude Code나 Codex 세션이 시작될 때 뒤에서 돕니다.
+Incremental imports run in the background when Claude Code or Codex starts a session.
 
-## ⚙️ 설정
+## ⚙️ Configuration
 
 <details>
-<summary>환경변수 목록</summary>
+<summary>Environment variables</summary>
 
-| 변수 | 기본값 | 뜻 |
+| Variable | Default | What it controls |
 |---|---|---|
-| `MNEME_HOME` | `~/mneme-home` | 저장 루트(DB·inbox). 클라우드 드라이브 폴더로 둘 수 있음 |
-| `MNEME_LOCAL` | `~/.local/share/mneme` | 기기 로컬 상태(캐시·대기열·동의 기록). `MNEME_HOME` 밖이어야 함 |
-| `MNEME_SUMMARIZER` | `claude -p --no-session-persistence --tools ""` | 압축 요약에 쓸 명령(stdin으로 프롬프트, stdout으로 결과) |
-| `MNEME_SUMMARIZER_CONTEXT` | `200000` | 요약 모델 컨텍스트. 조각 크기는 이 절반 이하 |
-| `MNEME_COMPACT_THRESHOLD` | `400000` | 자동 압축을 시작하는 미압축 원본 토큰 수 |
-| `MNEME_COMPACT_KEEP` | `40000` | 압축하지 않고 남기는 최신 원본 토큰 수 |
-| `MNEME_CAPTURE` | — | `off`면 기록하지 않음 |
-| `MNEME_LIVE_INGEST` | — | `off`면 기록 직후 적재를 미룸 |
+| `MNEME_HOME` | `~/mneme-home` | Store root for databases and the inbox. This can be a cloud-drive folder. |
+| `MNEME_LOCAL` | `~/.local/share/mneme` | Device-local state, including cache, queue, and consent. Keep it outside `MNEME_HOME`. |
+| `MNEME_SUMMARIZER` | `claude -p --no-session-persistence --tools ""` | Compaction command. Reads prompts from stdin and returns summaries on stdout. |
+| `MNEME_SUMMARIZER_CONTEXT` | `200000` | Summarizer context size. Chunks fit within half of this budget. |
+| `MNEME_COMPACT_THRESHOLD` | `400000` | Number of uncompacted tokens that triggers automatic compaction. |
+| `MNEME_COMPACT_KEEP` | `40000` | Number of recent tokens kept uncompacted. |
+| `MNEME_IMPORT_HISTORY` | — | Set to `off` to skip history import and save that decision. |
+| `MNEME_CAPTURE` | — | Set to `off` to disable capture. |
+| `MNEME_LIVE_INGEST` | — | Set to `off` to defer ingest after capture. |
 
 </details>
 
-## 🔒 개인정보
+## 🔒 Privacy
 
-- **저장** — 기록은 `MNEME_HOME`(DB·inbox)과 `MNEME_LOCAL`(캐시·대기열·동의 기록) 아래 로컬 파일에만 있습니다. mneme는 원래 에이전트의 기록 파일을 읽기만 하고 지우거나 바꾸지 않습니다.
-- **모델로 전달되는 것** — 세션 시작 때 넣는 Core와 에이전트가 MCP·CLI로 조회한 기록은 그 에이전트가 쓰는 모델(클라우드 모델이면 그 서비스)에 전달됩니다. 압축할 때는 대상 원본을 요약 명령(`MNEME_SUMMARIZER`, 기본 `claude -p`)에 넘깁니다. 로컬 모델로 바꾸면 압축 단계는 기기 밖으로 나가지 않습니다.
-- **가림** — mneme가 저장하는 사본에는 기록 전에 알려진 비밀값 패턴(API 키·토큰·비밀번호·개인 키)을 가립니다. 가린 사실만 `meta_json.redacted`에 남습니다. 원래 에이전트의 기록 파일에는 적용되지 않습니다.
-- **동기화** — 클라우드 드라이브 폴더를 `MNEME_HOME`으로 쓰면 기록이 그 드라이브에 복제됩니다.
+- **Consent to import.** Installing the plugin or a capture hook counts as consent to import past records. The first SessionStart saves that decision locally and starts the import if no decision exists. A previously saved refusal still applies. Use `MNEME_IMPORT_HISTORY=off` or `mneme setup` to control history import.
+- **Storage.** mneme writes to local files under `MNEME_HOME` and `MNEME_LOCAL`. It reads agent history at its source and preserves the source files.
+- **Data sent to models.** The model used by your agent receives the injected Core and any records the agent retrieves through MCP or the CLI. Compaction sends the selected records to `MNEME_SUMMARIZER`, which defaults to `claude -p`. A local summarizer keeps that step on your device.
+- **Redaction.** mneme removes known secret patterns such as API keys, tokens, passwords, and private keys from stored copies. It records the redaction counts in `meta_json.redacted`. Original agent files retain their contents.
+- **Sync.** A cloud-drive folder used as `MNEME_HOME` syncs records to that drive.
 
-## 🩺 문제 해결
+## 🩺 Troubleshooting
 
-| 증상 | 확인 |
+| Symptom | What to check |
 |---|---|
-| 새 세션에 맥락이 안 들어옴 | `mneme context`가 나오는지, 훅이 설치됐는지(`/hooks`), `mneme status`의 capture(플러그인을 켜 두면 Claude Code는 `active`) |
-| Codex가 mneme 도구마다 승인을 물음 | `~/.codex/config.toml`의 `[mcp_servers.mneme]`에 `default_tools_approval_mode = "approve"` |
-| `snapshot_unavailable` | 다른 작업이 DB를 바꾸는 중이거나 클라우드 동기화 중. 잠시 뒤 다시 |
-| "옛 스키마" 오류 | `mneme rebuild --apply` |
-| 압축이 안 됨 | `mneme compact --dry-run`, 요약 명령이 실행되는지 |
+| A new session has no context | Check the installed hooks and run `mneme context` if the CLI is installed. In Codex, review hook trust in `/hooks`. In Claude Code, `mneme status` reports an enabled plugin as `active`. |
+| Codex asks for approval on a manually registered mneme tool | In your user `config.toml`, set `default_tools_approval_mode = "approve"` under `[mcp_servers.mneme]`. |
+| `snapshot_unavailable` | Another process may be updating the DB, or cloud sync may be in progress. Try again after it finishes. |
+| Legacy schema error | Run `mneme rebuild --apply`. |
+| Compaction does not run | Use `mneme compact --dry-run` and check that your summarizer command runs. |
 
-## 📁 구성 요소
+## 📁 Project layout
 
+```text
+mneme/            CLI, hooks, ingest, compaction, and MCP server
+skills/mneme/     Agent skill instructions (SKILL.md)
+hooks/            Claude Code and Codex plugin hooks
+.claude-plugin/   Claude Code plugin and marketplace manifests
+.codex-plugin/    Codex plugin manifest
+.agents/plugins/  Codex marketplace manifest
+assets/           Icon
+docs/             Requirements, design decisions, and use cases
+tests/            pytest tests using synthetic records
 ```
-mneme/            CLI · 훅 · 적재 · 압축 · MCP 서버 (표준 라이브러리만)
-skills/mneme/     에이전트용 스킬 지침 (SKILL.md)
-hooks/hooks.json  Claude Code 플러그인 훅
-.claude-plugin/   플러그인 · 마켓플레이스 매니페스트
-assets/           아이콘
-docs/             요구사항 · 설계 결정(design/00) · 설계 문서 · 유스케이스
-tests/            pytest (합성 레코드만)
-```
 
-## 🤝 개발
+## 🤝 Development
 
-```bash
+```sh
 uv venv .venv && uv pip install -e ".[dev]" --python .venv/bin/python
 .venv/bin/python -m pytest -q
 ```
 
-테스트는 `MNEME_HOME`·`MNEME_LOCAL`을 임시 폴더로 바꿔 돌리고 실제 기록을 쓰지 않습니다. 설계 결정은 [docs/design/00-decisions.md](docs/design/00-decisions.md)가 기준이고, 가져오기 어댑터별 세부와 업그레이드 절차는 [docs/USAGE.md](docs/USAGE.md)에 있습니다.
+Tests use temporary `MNEME_HOME` and `MNEME_LOCAL` directories. See the [design decisions](docs/design/00-decisions.md) and the [adapter and upgrade guide (Korean)](docs/USAGE.md).
 
-이슈와 PR 환영합니다. **실제 프롬프트 기록은 이슈·PR·테스트에 붙이지 마세요.**
+Issues and pull requests are welcome. Use synthetic prompts in reports and tests.
 
-## 📄 라이선스
+## 📄 License
 
 [MIT](LICENSE) © deepbluemoon

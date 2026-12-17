@@ -10,6 +10,7 @@ import sys
 from contextlib import redirect_stderr, redirect_stdout
 
 from .capture import Parser, capture_disabled, record, request_ingest
+from .cli import child_command
 from .envelope import UUID7, json_object, make_envelope, session_id
 from .home import local_dir
 from .injected import PREFIXES
@@ -25,7 +26,10 @@ EVENTS = {
 _ORCHESTRATOR = re.compile(r"\[mneme:orchestrator (" + UUID7.pattern + r")\]")
 _SLASH_COMMANDS = {"/clear", "/compact", "/hooks", "/help", "/status", "/exit"}
 DEADLINE = {"session-start": 3, "user-prompt-submit": 1, "pre-tool-use": 1}
-SESSION_MAINTENANCE = "mneme import --all --incremental; mneme ingest --once; mneme compact --auto"
+SESSION_MAINTENANCE = (
+    'if [ "${MNEME_CAPTURE:-}" != off ]; then '
+    'mneme import --all --incremental; mneme ingest --once; mneme compact --auto; fi'
+)
 
 
 class HookDeadline(Exception):
@@ -56,18 +60,26 @@ def _adapt(args, state: dict) -> None:
         return
     if args.event == "session-start":
         try:
-            from .loader import context_main
+            from .loader import _tokens, _utf16_units, context_main
         except ModuleNotFoundError as exc:
             if exc.name == "mneme.loader":
                 return
             raise
 
-        fmt = "hook-claude" if args.channel == "claude-code" else "hook-codex"
+        from .setup import session_history_notice, write_session_context
+
+        claude = args.channel == "claude-code"
+        fmt = "hook-claude" if claude else "hook-codex"
+        notice = session_history_notice()
+        options = ["--format", fmt]
+        if notice:
+            options.extend(("--max-chars", str(10_000 - _utf16_units(notice))) if claude
+                           else ("--budget-tokens", str(2_500 - _tokens(notice))))
         output = io.StringIO()
         with redirect_stdout(output):
-            status = context_main(["--format", fmt])
+            status = context_main(options)
         if status == 0:
-            sys.stdout.write(output.getvalue())
+            write_session_context(output.getvalue(), notice=notice)
         else:
             _log(args.event, "context_failed")
         return
@@ -171,7 +183,7 @@ def hook_main(argv) -> int:
     event = _event(argv)
     try:
         # Windows has no SIGALRM. Run the adapter with the same deadline.
-        subprocess.run([sys.executable, "-m", "mneme.hooks", *argv],
+        subprocess.run(child_command("mneme.hooks", *argv),
                        timeout=DEADLINE.get(event, 1), stderr=subprocess.DEVNULL, check=False)
     except subprocess.TimeoutExpired:
         _log(event, "deadline")
@@ -231,4 +243,7 @@ def install_main(argv) -> int:
 
 
 if __name__ == "__main__":
+    from .cli import utf8_stdio
+
+    utf8_stdio()  # Windows runs hooks in this child process (no SIGALRM)
     sys.exit(_run_hook(sys.argv[1:], set_alarm=False))

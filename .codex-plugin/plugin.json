@@ -1,0 +1,11 @@
+{
+  "name": "mneme",
+  "version": "0.1.0",
+  "description": "Personal context across coding agents: capture, compact, and re-inject your prompts locally.",
+  "author": {"name": "deepbluemoon"},
+  "repository": "https://github.com/deepbluemoon/mneme",
+  "license": "MIT",
+  "skills": "./skills/",
+  "hooks": "./hooks/codex.json",
+  "mcpServers": "./.mcp.codex.json"
+}

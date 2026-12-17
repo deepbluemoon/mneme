@@ -48,6 +48,8 @@ flowchart LR
 
 ### 설치 위치
 
+Claude Code 플러그인은 [Anthropic Software Directory Policy §1.G](https://support.claude.com/en/articles/13145358-anthropic-software-directory-policy)에 따라 공식 디렉터리 제출 대상에서 제외하고 저장소 마켓플레이스로 배포한다.
+
 | 대상 | 스킬 | hook 설정 | 근거 |
 |---|---|---|---|
 | Claude Code | 플러그인 `mneme/skills/mneme/SKILL.md` (개인 설치는 `~/.claude/skills/mneme/SKILL.md`) | 플러그인 `hooks/hooks.json` 또는 `~/.claude/settings.json`의 `hooks` | [skills](https://code.claude.com/docs/en/skills), [hooks](https://code.claude.com/docs/en/hooks) |
@@ -150,9 +152,11 @@ Transcript가 없는 대화는 `history.jsonl`의 `display`와 `timestamp`(밀�
 - VS Code Chat은 macOS `~/Library/Application Support/Code/User/workspaceStorage/<hash>/chatSessions/`의 버전 3 JSON 또는 JSONL을 읽는다. JSONL은 초기 상태와 속성 변경, 배열 추가·교체, 속성 삭제 연산을 차례로 적용한다. `requests[].message.text`와 밀리초 단위 `timestamp`를 가져오고 `workspace.json`의 `folder` 파일 URI를 작업 폴더 경로로 변환한다. `globalStorage/emptyWindowChatSessions`의 버전 3 JSON은 작업 폴더 없이 가져온다. [VS Code 변경 로그 소스](https://github.com/microsoft/vscode/blob/main/src/vs/workbench/contrib/chat/common/model/objectMutationLog.ts)
 - Copilot CLI는 `~/.copilot/session-state/<uuid>/events.jsonl` 버전 1에서 `user.message`의 `data.content`와 시각을 읽고, `session.start.data.context.cwd`를 보충한다. `hook.start`의 `initialPrompt`는 제외한다. [Copilot CLI 버전 1 이벤트 예시](https://github.com/github/copilot-cli/issues/2000)
 
-agy, VS Code Chat, Copilot CLI, Cursor는 setup 동의 후 증분 가져오기를 지원한다(D30). `actor=unknown`, `via=transcript`로 기록하고(D29), 주입 접두어를 거른다. JSONL의 끝에서 쓰는 중인 줄은 다음 가져오기로 넘기고, 지원하지 않는 형식은 경고 후 해당 원본을 건너뛴다.
+플러그인 또는 훅을 설치하면 첫 SessionStart에서 저장된 결정이 없는 기기의 동의 시각과 `via: install`을 기록하고 백그라운드에서 과거 기록을 가져온다(D30). 처음 한 번 Core에 자동 가져오기와 끄는 방법을 알린다. 동시 시작은 로컬 잠금으로 가져오기 중복을 막는다. 저장된 거절은 유지한다. `MNEME_IMPORT_HISTORY=off`는 과거 기록 가져오기만 끄고 지금부터 새 입력을 기록한다.
 
-`mneme setup`은 마지막에 [MCP 사용자 설정](06-mcp-query.md#5-설치-미리보기와-등록)을 도구별로 보여 주고 등록 동의를 묻는다. 과거 기록 가져오기와 등록은 각각 선택할 수 있다. `--yes`는 두 단계 모두에 동의하며 `--skip`으로 제외한 도구는 등록도 건너뛴다. 비대화식 실행에서는 `--yes`가 있어야 등록한다. `--json` 결과의 `mcp` 아래에는 도구별 `status`가 들어간다. 등록 실패나 충돌이 있어도 가져오기·적재 결과와 다른 도구의 등록 결과를 유지한다.
+agy, VS Code Chat, Copilot CLI, Cursor는 증분으로 가져온다. `actor=unknown`, `via=transcript`로 기록하고(D29), 주입 접두어를 거른다. JSONL의 끝에서 쓰는 중인 줄은 다음 가져오기로 넘기고, 지원하지 않는 형식은 경고 후 해당 원본을 건너뛴다.
+
+`mneme setup`은 과거 기록 가져오기 여부나 대상 도구를 바꾸고 [MCP 사용자 설정](06-mcp-query.md#5-설치-미리보기와-등록)을 추가하는 선택 명령이다. 가져오기와 등록은 각각 선택할 수 있다. `--yes`는 두 단계 모두에 동의하며 `--skip`으로 제외한 도구는 등록도 건너뛴다. 비대화식 실행에서는 `--yes`가 있어야 등록한다. `--json` 결과의 `mcp` 아래에는 도구별 `status`가 들어간다. 등록 실패나 충돌이 있어도 가져오기·적재 결과와 다른 도구의 등록 결과를 유지한다.
 
 ### 4.8 Cursor와 Antigravity IDE
 

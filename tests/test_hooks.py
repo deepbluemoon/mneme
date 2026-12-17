@@ -7,6 +7,7 @@ import sys
 import time
 import tomllib
 from contextlib import closing
+from pathlib import Path
 
 import pytest
 
@@ -23,6 +24,7 @@ def paths(tmp_path, monkeypatch):
     monkeypatch.setenv("MNEME_HOME", str(home))
     monkeypatch.setenv("MNEME_LOCAL", str(local))
     monkeypatch.delenv("MNEME_CAPTURE", raising=False)
+    monkeypatch.delenv("MNEME_IMPORT_HISTORY", raising=False)
     monkeypatch.setenv("MNEME_LIVE_INGEST", "off")
     return home, local
 
@@ -30,6 +32,20 @@ def paths(tmp_path, monkeypatch):
 def run_hook(channel, event, payload):
     return subprocess.run([sys.executable, "-m", "mneme.cli", "hook", channel, event],
                           input=json.dumps(payload), capture_output=True, text=True, timeout=5)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX plugin launcher")
+def test_codex_plugin_opt_out_never_starts_capture_or_maintenance(paths, tmp_path, monkeypatch):
+    uv = tmp_path / "uv"
+    uv.write_text('#!/bin/sh\nmkdir -p "$MNEME_HOME" "$MNEME_LOCAL"\n')
+    uv.chmod(0o755)
+    monkeypatch.setenv("PATH", f'{tmp_path}{os.pathsep}{os.environ["PATH"]}')
+    monkeypatch.setenv("MNEME_CAPTURE", "off")
+    launcher = Path(__file__).resolve().parents[1] / "hooks/run-codex.sh"
+    for event in ("session-start", "user-prompt-submit"):
+        result = subprocess.run(["sh", str(launcher), event], capture_output=True, text=True, timeout=5)
+        assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
+    assert all(not path.exists() for path in paths)
 
 
 @pytest.mark.parametrize(("channel", "prefix"), [("claude-code", "cc:"), ("codex", "codex:")])
@@ -131,16 +147,23 @@ def test_hook_starts_ingest_after_inbox_append(paths, monkeypatch, channel, even
     assert calls == ([expected] if spawned else [])
 
 
-def test_opt_out_is_silent_and_session_start_without_snapshot_shows_instruction(paths, monkeypatch):
+@pytest.mark.parametrize("channel", ["claude-code", "codex"])
+def test_opt_out_is_silent_and_session_start_shows_notice_once(paths, monkeypatch, channel):
+    from mneme.setup import HISTORY_NOTICE
+
     monkeypatch.setenv("MNEME_CAPTURE", "off")
-    result = run_hook("codex", "user-prompt-submit", {"session_id": "test", "prompt": "private"})
-    assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
-    monkeypatch.delenv("MNEME_CAPTURE")
-    result = run_hook("codex", "session-start", {"session_id": "test"})
-    assert (result.returncode, result.stdout, result.stderr) == (
-        0, "전체 Core: mneme context --profile cloud\n", "",
-    )
+    for event in ("user-prompt-submit", "session-start"):
+        result = run_hook(channel, event, {"session_id": "test", "prompt": "private"})
+        assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
     assert all(not path.exists() for path in paths)
+    monkeypatch.delenv("MNEME_CAPTURE")
+    for notice in (HISTORY_NOTICE, ""):
+        result = run_hook(channel, "session-start", {"session_id": "test"})
+        assert (result.returncode, result.stdout, result.stderr) == (
+            0, notice + "전체 Core: mneme context --profile cloud\n", "",
+        )
+    config = json.loads((paths[1] / "setup.json").read_text())
+    assert config["via"] == "install" and "history_notice" not in config
 
 
 def test_received_orchestrator_marker_is_not_recorded(paths):
@@ -149,6 +172,29 @@ def test_received_orchestrator_marker_is_not_recorded(paths):
     })
     assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
     assert all(not path.exists() for path in paths)
+
+
+@pytest.mark.parametrize("channel", ["claude-code", "codex"])
+def test_history_notice_survives_legacy_core_error(paths, channel):
+    from mneme.setup import HISTORY_NOTICE
+
+    home, local = paths
+    ingest_once()
+    published = home / "agent0.db"
+    original = published.read_bytes()
+    with closing(sqlite3.connect(published)) as db, db:
+        db.execute("ALTER TABLE records ADD COLUMN meta_json TEXT")
+    first = run_hook(channel, "session-start", {"session_id": "test"})
+    assert first.returncode == 0 and not first.stdout
+    assert json.loads((local / "setup.json").read_text())["history_notice"] is True
+
+    published.write_bytes(original)
+    for notice in (HISTORY_NOTICE, ""):
+        result = run_hook(channel, "session-start", {"session_id": "test"})
+        assert (result.returncode, result.stdout, result.stderr) == (
+            0, notice + "전체 Core: mneme context --profile cloud\n", "",
+        )
+    assert "history_notice" not in json.loads((local / "setup.json").read_text())
 
 
 def test_hook_handles_exception_without_output(paths, monkeypatch, capsys):
@@ -205,7 +251,8 @@ def test_install_only_prints_config(paths, capsys, channel):
     start = config["SessionStart"][0]["hooks"][0]
     assert capture["command"].endswith("--source app")
     assert start["command"] == (
-        "( mneme import --all --incremental; mneme ingest --once; mneme compact --auto )"
+        '( if [ "${MNEME_CAPTURE:-}" != off ]; then '
+        "mneme import --all --incremental; mneme ingest --once; mneme compact --auto; fi )"
         f" </dev/null >/dev/null 2>&1 & mneme hook {channel} session-start --source app"
     )
     assert (capture["timeout"], start["timeout"]) == (5, 10)

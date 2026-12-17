@@ -54,6 +54,8 @@ D29·D30의 우선순위는 hook → 기록 파일 증분 가져오기 → 명�
 
 ## 5. 설치 미리보기와 등록
 
+Claude Code 플러그인은 [Anthropic Software Directory Policy §1.G](https://support.claude.com/en/articles/13145358-anthropic-software-directory-policy)에 따라 공식 디렉터리 제출 대상에서 제외하고 저장소 마켓플레이스로 배포한다.
+
 `mneme install mcp --dry-run`은 사용자 수준 설정에 넣을 조각을 에이전트별로 출력한다. 아래 실행 파일 자리는 현재 설치의 절대경로로 치환하고 형식에 맞게 이스케이프한다. 비밀값과 환경변수 전체를 복사하지 않는다.
 
 Claude Code·Cursor 등 mcpServers 형식의 클라이언트용 JSON
@@ -79,7 +81,7 @@ VS Code용 JSON
 {"servers":{"mneme":{"type":"stdio","command":"<mneme 절대경로>","args":["mcp"]}}}
 ```
 
-미리보기는 설정·저장소를 생성하거나 서버를 시작하지 않는다. `mneme install mcp`와 `mneme setup`은 실행 파일이나 사용자 설정 경로로 발견한 도구마다 추가할 조각을 보여 주고 동의를 받는다. `mneme setup --yes`는 발견한 대상에 일괄 동의한다.
+Claude Code 플러그인은 번들에서 로컬 MCP 서버를 등록하며 설치한 세션에서 바로 조회 도구를 제공한다. 첫 SessionStart의 과거 기록 가져오기는 [설치 시 수집 규칙](05-skill-and-capture.md#47-vs-code-chat과-copilot-cli-가져오기)을 따른다. 수동 등록은 `mneme install mcp` 또는 선택 사항인 `mneme setup`에서 도구별로 동의를 받는다. `mneme setup --yes`는 발견한 대상에 일괄 동의한다. Claude Code에 mneme 플러그인이 켜져 있으면 해당 도구는 `skipped`와 `reason: plugin`을 반환한다. 미리보기는 설정·저장소를 생성하거나 서버를 시작하지 않는다.
 
 | 도구 | 사용자 설정 | 서버 키 |
 |---|---|---|

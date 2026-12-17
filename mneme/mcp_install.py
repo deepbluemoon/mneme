@@ -15,6 +15,7 @@ from pathlib import Path
 from .device import sync_dir
 from .envelope import json_object
 from .signals import codex_home
+from .status import claude_settings_path, mneme_plugin_enabled
 
 
 def _command():
@@ -184,12 +185,35 @@ def _register_target(name, path, snippet):
     return _add(path, snippet, claude)
 
 
+def codex_plugin_enabled(path):
+    try:
+        plugins = tomllib.loads((_read(path) or b"").decode("utf-8")).get("plugins")
+    except (OSError, ValueError, RecursionError):
+        return False
+    plugin = plugins.get("mneme@mneme") if isinstance(plugins, dict) else None
+    return isinstance(plugin, dict) and plugin.get("enabled") is True
+
+
+def _plugin_enabled(name):
+    if name == "codex":
+        return codex_plugin_enabled(codex_home() / "config.toml")
+    if name != "claude-code":
+        return False
+    try:
+        return mneme_plugin_enabled(json.loads(claude_settings_path().read_text(encoding="utf-8")))
+    except (OSError, ValueError, RecursionError):
+        return False
+
+
 def register(*, yes, stream, skipped=(), interactive=True):
     results = {}
     for name, path, installed in _targets():
         result = {"status": "skipped"}
         adapter = "vscode-chat" if name == "vscode" else name
-        if installed and adapter not in skipped and (yes or interactive):
+        eligible = installed and adapter not in skipped and (yes or interactive)
+        if eligible and _plugin_enabled(name):
+            result = {"status": "skipped", "reason": "plugin"}
+        elif eligible:
             try:
                 snippet = _snippet(name, _command())
                 print(f"{name} ({path})", snippet, sep="\n", file=stream)

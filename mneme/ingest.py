@@ -58,22 +58,22 @@ def _device_id(root: Path, local: Path) -> str:
     identity = local / "device_id"
     fingerprint = digest(f"{platform.node()}:{uuid.getnode():012x}".encode())
     with lock.local_lock(local / "device.lock"):
-        current = identity.read_text().strip() if identity.exists() else ""
+        current = identity.read_text(encoding="utf-8").strip() if identity.exists() else ""
         if not re.fullmatch(r"[0-9a-f]{32}", current):
             current = uuid.uuid4().hex
         owner = root / "inbox" / current / ".owner"
-        if owner.exists() and owner.read_text().strip() != fingerprint:
+        if owner.exists() and owner.read_text(encoding="utf-8").strip() != fingerprint:
             current = uuid.uuid4().hex
             owner = root / "inbox" / current / ".owner"
         if not owner.exists():
             owner.parent.mkdir(parents=True, exist_ok=True)
-            with owner.open("x") as file:
+            with owner.open("x", encoding="utf-8") as file:
                 file.write(fingerprint + "\n")
                 file.flush()
                 os.fsync(file.fileno())
             store.sync_dir(owner.parent)
             store.sync_dir(owner.parent.parent)
-        if not identity.exists() or identity.read_text() != current:
+        if not identity.exists() or identity.read_text(encoding="utf-8") != current:
             identity.write_text(current, encoding="ascii")
         return current
 
@@ -578,7 +578,7 @@ def ingest_once(*, wait=False) -> dict:
         path = local / f"agent{number}.db"
         if active is not None and not path.is_file():
             raise ValueError("Published DB exists but local work DB is missing; rebuild required")
-        state = json.loads(state_path.read_text()) if state_path.exists() else {
+        state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {
             "root": str(root), "files": {}, "dirty": False,
         }
         if state["root"] != str(root):

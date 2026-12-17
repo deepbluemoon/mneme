@@ -104,9 +104,9 @@ def acquire(root: Path, local: Path, number: int | None, device_id: str, epoch=0
         now = time.time()
         current = Lease(device_id, epoch, now, ttl)
         try:
-            file = path.open("x")
+            file = path.open("x", encoding="utf-8")
         except FileExistsError:
-            previous = Lease(**json.loads(path.read_text()))
+            previous = Lease(**json.loads(path.read_text(encoding="utf-8")))
             # shortcut: recover only this device's dead process; cross-device takeover is phase 2.
             identity = local / "device_id"
             same_installation = (
@@ -128,7 +128,7 @@ def acquire(root: Path, local: Path, number: int | None, device_id: str, epoch=0
             nonlocal current
             _check_conflicts(root)
             now = time.time()
-            if Lease(**json.loads(path.read_text())) != current or not (
+            if Lease(**json.loads(path.read_text(encoding="utf-8"))) != current or not (
                 current.heartbeat <= now < current.heartbeat + current.ttl
             ):
                 raise ValueError("Writer lease lost")
@@ -140,6 +140,6 @@ def acquire(root: Path, local: Path, number: int | None, device_id: str, epoch=0
             yield current, check_writer
         finally:
             with suppress(FileNotFoundError, ValueError, TypeError):
-                if Lease(**json.loads(path.read_text())) == current:
+                if Lease(**json.loads(path.read_text(encoding="utf-8"))) == current:
                     path.unlink()
                     sync_dir(root)

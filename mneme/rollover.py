@@ -78,7 +78,7 @@ def _next_lock(root: Path, number: int, lease: lock.Lease):
     path = root / f"agent{number}.db.lock"
     current = lock.Lease(lease.device_id, lease.epoch, time.time(), lease.ttl)
     try:
-        previous = lock.Lease(**json.loads(path.read_text()))
+        previous = lock.Lease(**json.loads(path.read_text(encoding="utf-8")))
     except FileNotFoundError:
         previous = None
     except (ValueError, TypeError):
@@ -88,13 +88,13 @@ def _next_lock(root: Path, number: int, lease: lock.Lease):
     lock.write_json(path, vars(current))
 
     def check():
-        if lock.Lease(**json.loads(path.read_text())) != current:
+        if lock.Lease(**json.loads(path.read_text(encoding="utf-8"))) != current:
             raise ValueError("Writer lease lost")
     try:
         yield check
     finally:
         try:
-            if lock.Lease(**json.loads(path.read_text())) == current:
+            if lock.Lease(**json.loads(path.read_text(encoding="utf-8"))) == current:
                 path.unlink()
                 store.sync_dir(root)
         except (OSError, ValueError, TypeError):
