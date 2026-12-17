@@ -1,6 +1,9 @@
 {
   "name": "mneme",
-  "owner": {"name": "deepbluemoon"},
+  "owner": {
+    "name": "deepbluemoon"
+  },
+  "description": "mneme — personal context across coding agents",
   "plugins": [
     {
       "name": "mneme",

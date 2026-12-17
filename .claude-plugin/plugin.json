@@ -2,8 +2,18 @@
   "name": "mneme",
   "version": "0.1.0",
   "description": "Collects prompts from your coding agents into a local SQLite store, compacts them into a summary and work-style guide, and injects that context into every new session. 여러 에이전트의 프롬프트를 모아 개인 맥락으로 이어 주는 스킬.",
-  "author": {"name": "deepbluemoon"},
+  "icon": "assets/icon.png",
+  "author": {
+    "name": "deepbluemoon"
+  },
   "repository": "https://github.com/deepbluemoon/mneme",
   "license": "MIT",
-  "keywords": ["memory", "context", "prompts", "sqlite", "mcp", "codex"]
+  "keywords": [
+    "memory",
+    "context",
+    "prompts",
+    "sqlite",
+    "mcp",
+    "codex"
+  ]
 }
