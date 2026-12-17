@@ -1,0 +1,352 @@
+"""로컬 작업 DB와 닫힌 스냅샷."""
+import csv
+import hashlib
+import io
+import json
+import os
+import re
+import shutil
+import sqlite3
+import tempfile
+import warnings
+from contextlib import closing, contextmanager
+from datetime import datetime
+from itertools import chain
+from pathlib import Path
+
+from . import home
+from .envelope import UUID7
+
+DB_NAME = re.compile(r"agent(0|[1-9][0-9]*)\.db")
+SCHEMA = Path(__file__).with_name("schema.sql")
+MAX_SIZE_BYTES = 50_000_000
+MAX_COMPACT = 2
+
+SIGNALS = ("turn_origin", "prompt_source", "originator", "thread_source")
+AGENT_FIELDS = ("name", "prompt_id", "permission_mode", "agent_type", "model", "turn_id", "target", "mode", *SIGNALS)
+RECORD_METADATA = ("project", "via", "cwd", "agent", *AGENT_FIELDS[1:], "is_sidechain", "redacted", "tags", "intent",
+                   "timestamp_source")
+SUMMARY_METADATA = ("work_style", "supersedes", "model", "prompt_version", "tags", "intent")
+
+
+def limits() -> tuple[int, int]:
+    """새 DB의 (max_size_bytes, max_compact). 환경변수로 바꾸고 생성 이벤트에 고정한다(02: 다음 DB부터 적용)."""
+    size = os.environ.get("MNEME_MAX_SIZE_BYTES")
+    count = os.environ.get("MNEME_MAX_COMPACT")
+    size, count = int(size) if size else MAX_SIZE_BYTES, int(count) if count else MAX_COMPACT
+    if size < 1 or count < 1:
+        raise ValueError("max_size_bytes and max_compact must be at least 1")
+    return size, count
+
+
+def local_path(root: Path, local: Path) -> Path:
+    local = local.resolve()
+    if local.is_relative_to(root.resolve()):
+        raise ValueError("MNEME_LOCAL must be outside MNEME_HOME")
+    return local
+
+
+def active_number(root: Path) -> int | None:
+    numbers = []
+    for path in chain(root.glob("agent*"), root.glob(".agent*.db.icloud")):
+        match = DB_NAME.fullmatch(path.name)
+        if match and path.is_file() and not path.is_symlink():
+            numbers.append(int(match[1]))
+        elif not path.name.endswith(".db.lock"):
+            warnings.warn("Ignoring an unexpected agent file", stacklevel=2)
+    return max(numbers, default=None)
+
+
+def _check_number(db: sqlite3.Connection, number: int) -> None:
+    if db.execute("SELECT db_n FROM db_meta").fetchall() != [(number,)]:
+        raise ValueError("DB metadata does not match its file number")
+
+
+class LegacySchemaError(ValueError):
+    def __init__(self):
+        super().__init__("옛 스키마: mneme rebuild 또는 다시 가져오기")
+
+
+def check_schema(db: sqlite3.Connection) -> set[str]:
+    columns = {row[1] for row in db.execute("PRAGMA table_info(records)")}
+    outputs = {row[1] for row in db.execute("PRAGMA table_info(outputs)")}
+    dispatches = {row[1] for row in db.execute("PRAGMA table_info(dispatches)")}
+    if columns and (not {*SIGNALS, "is_sidechain", "base_actor", "norm_sha256", "dispatched_by", "fanout"} <= columns
+                    or not {"root", "deleted_at"} <= outputs or "content_sha256" not in dispatches):
+        raise LegacySchemaError()
+    if {"meta_json", "style"} & columns or any(
+            row[1] == "meta_json" for row in db.execute("PRAGMA table_info(db_meta)")):
+        raise LegacySchemaError()
+    return columns
+
+
+def check_snapshot_schema(path: Path) -> None:
+    """Probe for a legacy schema without changing other snapshot error handling."""
+    try:
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
+            check_schema(db)
+    except sqlite3.Error:
+        pass
+
+
+@contextmanager
+def open_work_db(number: int, *, root=None, local=None, init=None):
+    root = root if root is not None else home.home()
+    local = local_path(root, local if local is not None else home.local_dir())
+    local.mkdir(parents=True, exist_ok=True)
+    path = local / f"agent{number}.db"
+    if path.is_symlink():
+        raise ValueError("Work DB may not be a symlink")
+    if init is None and not path.is_file():
+        raise ValueError("Work DB missing; rebuild required")
+    with closing(sqlite3.connect(path)) as db:
+        columns = check_schema(db)
+        if db.execute("PRAGMA journal_mode=DELETE").fetchone() != ("delete",):
+            raise ValueError("Work DB requires DELETE journaling")
+        db.execute("PRAGMA foreign_keys=ON")
+        if init is not None:
+            # 0번은 init, N+1은 N의 rollover 이벤트로 만든다(03 §5).
+            if not ((init["event"] == "init" and init["db_n"] == number)
+                    or (init["event"] == "rollover" and init["next_db_n"] == number == init["db_n"] + 1)):
+                raise ValueError("Unexpected DB initialization event")
+            db.executescript(SCHEMA.read_text(encoding="utf-8"))
+            with db:
+                if db.execute("SELECT count(*) FROM db_meta").fetchone() == (0,):
+                    db.execute(
+                        """INSERT INTO db_meta
+                           (db_n, created_at, epoch, max_compact, max_size_bytes, creator_version)
+                           VALUES (?, ?, ?, ?, ?, ?)""",
+                        (number, init["created_at"], init["epoch"], init["max_compact"],
+                         init["max_size_bytes"], creator_version(init["meta_json"])),
+                    )
+                    _remember(db, init)
+        _check_number(db, number)
+        if columns and "timestamp_source" not in columns:
+            with db:
+                db.execute("ALTER TABLE records ADD COLUMN timestamp_source TEXT")
+        yield db
+
+
+def content_hash(content: str) -> str:
+    return hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+
+def input_digest(text) -> str | None:
+    """D29 provenance key: whitespace-collapsed SHA-256, only for text long enough to be an instruction."""
+    if not isinstance(text, str):
+        return None
+    normal = " ".join(text.split())
+    return hashlib.sha256(normal.encode("utf-8")).hexdigest() if len(normal) >= 20 else None
+
+
+def _remember(db: sqlite3.Connection, event: dict) -> None:
+    db.execute("INSERT INTO applied_events VALUES (?, ?)", (event["id"], json.dumps(event)))
+
+
+def _text_fields(meta: dict, fields: tuple[str, ...]) -> tuple:
+    if any(not isinstance(meta[key], str) for key in fields if key in meta):
+        raise ValueError("Metadata field must be text")
+    return tuple(meta.get(key) for key in fields)
+
+
+def creator_version(meta: dict) -> str | None:
+    if (meta.keys() - {"version", "creator_version"}
+            or type(meta.get("version")) is not int or meta["version"] != 1):
+        raise ValueError("Unknown or unsupported DB metadata")
+    version, = _text_fields(meta, ("creator_version",))
+    return version
+
+
+def _tags(meta: dict) -> str | None:
+    if "tags" not in meta:
+        return None
+    tags = meta["tags"]
+    if not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags):
+        raise ValueError("Invalid metadata tags")
+    output = io.StringIO()
+    csv.writer(output).writerow(tags)
+    return output.getvalue().removesuffix("\r\n")
+
+
+def record_metadata(record: dict) -> tuple:
+    """Return values in RECORD_METADATA order from a validated envelope."""
+    meta = record.get("meta_json", {})
+    agent = meta.get("agent", {})
+    if meta.keys() - {"version", "project", "via", "cwd", "agent", "redacted", "tags", "intent", "timestamp_source"}:
+        raise ValueError("Unknown record metadata key")
+    if not isinstance(agent, dict) or agent.keys() - set(AGENT_FIELDS) - {"is_sidechain"}:
+        raise ValueError("Unknown or invalid agent metadata key")
+    if "is_sidechain" in agent and not isinstance(agent["is_sidechain"], bool):
+        raise ValueError("Invalid sidechain flag")
+    if "timestamp_source" in meta and (
+        meta["timestamp_source"] != "cursor_composer" or meta.get("via") != "transcript"
+        or agent.get("name") != "cursor" or not record["session_id"].startswith("cursor:")
+    ):
+        raise ValueError("Invalid timestamp source")
+    counts = meta.get("redacted", {})
+    redacted = ",".join(f"{key}:{counts[key]}" for key in sorted(counts)) or None
+    return (*_text_fields(meta, ("project", "via", "cwd")), *_text_fields(agent, AGENT_FIELDS),
+            agent.get("is_sidechain"), redacted, _tags(meta), *_text_fields(meta, ("intent", "timestamp_source")))
+
+
+def summary_metadata(meta: dict) -> tuple:
+    """Return values in SUMMARY_METADATA order from a Compact event."""
+    if (meta.keys() - (set(SUMMARY_METADATA) | {"version", "style"})
+            or type(meta.get("version")) is not int or meta["version"] != 1):
+        raise ValueError("Unknown or unsupported summary metadata")
+    # 이전 이벤트를 재생할 때 말투 지침은 검증만 하고 작업 방식으로 옮기지 않는다.
+    _text_fields(meta, ("style",))
+    replaced = meta.get("supersedes", [])
+    if (not isinstance(replaced, list)
+            or not all(isinstance(ident, str) and UUID7.fullmatch(ident) for ident in replaced)
+            or len(replaced) != len(set(replaced))):
+        raise ValueError("Invalid supersedes metadata")
+    work_style, model, prompt_version, intent = _text_fields(meta, ("work_style", "model", "prompt_version", "intent"))
+    return work_style, ",".join(replaced) or None, model, prompt_version, _tags(meta), intent
+
+
+def apply(db: sqlite3.Connection, event: dict, record: dict, *, check_writer=None) -> bool:
+    """한 ingest 이벤트를 반영하고 새 원본이 추가되었는지 반환한다."""
+    if (event["event"] != "ingest" or event["record_id"] != record["id"]
+            or event["content_sha256"] != content_hash(record["content"])):
+        raise ValueError("Ingest event does not match its record")
+    _check_number(db, event["db_n"])
+    with db:
+        prior = db.execute("SELECT event_json FROM applied_events WHERE id=?", (event["id"],)).fetchone()
+        if prior is not None:
+            if json.loads(prior[0]) != event:
+                raise ValueError("Conflicting event ID")
+            return False
+        meta = record_metadata(record)
+        work_date = datetime.fromisoformat(record["created_at"]).astimezone().date().isoformat()
+        cursor = db.execute(
+            f"""INSERT INTO records
+               (id, kind, created_at, ingested_at, source, actor, base_actor, norm_sha256, fanout,
+                session_id, work_date, device_id, epoch, content, token_count, {", ".join(RECORD_METADATA)})
+               VALUES (?, 'record', ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, {", ".join("?" for _ in meta)})
+               ON CONFLICT(id) DO NOTHING""",
+            (record["id"], record["created_at"], event["created_at"], record["source"],
+             record["actor"], record["actor"], input_digest(record["content"]), record["session_id"], work_date,
+             event["source_device_id"], event["epoch"], record["content"], event["token_count"], *meta),
+        )
+        _remember(db, event)
+        db.execute("UPDATE db_meta SET epoch=max(epoch, ?)", (event["epoch"],))
+        if check_writer is not None:
+            check_writer()
+        return cursor.rowcount == 1
+
+
+def apply_compact(db: sqlite3.Connection, event: dict, *, check_writer=None, omitted=None) -> bool:
+    """한 compact 이벤트를 트랜잭션 하나로 반영한다(03 §5). 이미 반영했으면 False."""
+    if event["event"] != "compact":
+        raise ValueError("Not a compact event")
+    _check_number(db, event["db_n"])
+    summary, targets = event["summary"], event["compacted"]
+    if not targets or len(set(targets)) != len(targets):
+        raise ValueError("Invalid compact targets")
+    sessions = set()
+    if omitted:
+        # Keep the original summary's session even when rebuild drops some inputs.
+        sessions.update(omitted[ident] for ident in targets if ident in omitted)
+        targets = [ident for ident in targets if ident not in omitted]
+    with db:
+        prior = db.execute("SELECT event_json FROM applied_events WHERE id=?", (event["id"],)).fetchone()
+        if prior is not None:
+            if json.loads(prior[0]) != event:
+                raise ValueError("Conflicting event ID")
+            return False
+        marks = ",".join("?" * len(targets))
+        sessions.update(row[0] for row in db.execute(
+            f"SELECT DISTINCT session_id FROM records WHERE kind='record' AND compacted=0 AND id IN ({marks})",
+            targets,
+        ))
+        found, = db.execute(
+            f"SELECT count(*) FROM records WHERE kind='record' AND compacted=0 AND id IN ({marks})", targets,
+        ).fetchone()
+        if found != len(targets):
+            raise ValueError("Compact targets are missing or already compacted")
+        meta = summary_metadata(summary["meta_json"])
+        db.execute(
+            f"""INSERT INTO records
+               (id, kind, created_at, ingested_at, source, actor, session_id, device_id,
+                epoch, content, token_count, compact_no, {", ".join(SUMMARY_METADATA)})
+               VALUES (?, 'summary', ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, {", ".join("?" for _ in meta)})""",
+            (summary["id"], summary["created_at"], event["created_at"],
+             next(iter(sessions)) if len(sessions) == 1 else None, event["device_id"], event["epoch"],
+             summary["content"], summary["token_count"], event["compact_no"], *meta),
+        )
+        db.execute(f"UPDATE records SET compacted=1, summary_id=? WHERE id IN ({marks})",
+                   (summary["id"], *targets))
+        _remember(db, event)
+        db.execute(
+            """UPDATE db_meta SET epoch=max(epoch, ?), compact_count=(
+                   SELECT count(*) FROM applied_events
+                   WHERE json_extract(event_json, '$.event')='compact'
+                     AND json_extract(event_json, '$.db_n')=?)""",
+            (event["epoch"], event["db_n"]),
+        )
+        if check_writer is not None:
+            check_writer()
+        return True
+
+
+def verify_snapshot(path: Path, number: int, *, archived: bool = False) -> None:
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
+        verify_snapshot_connection(db, number, archived=archived)
+
+
+def verify_snapshot_connection(db: sqlite3.Connection, number: int, *, archived: bool = False) -> None:
+    if not archived:
+        check_schema(db)
+    if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+        raise ValueError("Snapshot integrity check failed")
+    _check_number(db, number)
+
+
+def sync_dir(path: Path) -> None:
+    if os.name == "nt":
+        return
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def publish(db: sqlite3.Connection, number: int, root: Path, local: Path, *, check_writer,
+            on_replaced=None) -> Path:
+    """on_replaced: root 스냅샷을 실제로 바꾼 직후 부른다(호출자가 되돌릴 대상을 정확히 알게)."""
+    local = local_path(root, local)
+    destination = root / f"agent{number}.db"
+    staged = root / f".tmp-agent{number}.db"
+    backup = local / f"agent{number}.db.bak"
+    check_writer()
+    staged.unlink(missing_ok=True)
+    with tempfile.TemporaryDirectory(dir=local) as directory:
+        closed_db = Path(directory) / destination.name
+        db.execute("VACUUM INTO ?", (str(closed_db),))
+        verify_snapshot(closed_db, number)
+        if destination.exists():
+            if not backup.exists():
+                staged_backup = Path(directory) / backup.name
+                db.execute("VACUUM INTO ?", (str(staged_backup),))
+                verify_snapshot(staged_backup, number)
+                os.replace(staged_backup, backup)
+                sync_dir(local)
+            verify_snapshot(backup, number)
+        try:
+            with closed_db.open("rb") as source, staged.open("xb") as target:
+                shutil.copyfileobj(source, target)
+                target.flush()
+                os.fsync(target.fileno())
+            verify_snapshot(staged, number)
+            check_writer()
+            os.replace(staged, destination)
+            if on_replaced is not None:
+                on_replaced()
+        finally:
+            staged.unlink(missing_ok=True)
+        sync_dir(root)
+        verify_snapshot(destination, number)
+        backup.unlink(missing_ok=True)
+    return destination

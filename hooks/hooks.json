@@ -1,0 +1,41 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 10,
+            "command": "( mneme import --all --incremental; mneme ingest --once; mneme compact --auto ) </dev/null >/dev/null 2>&1 & mneme hook claude-code session-start --source cli",
+            "onFailure": "continue"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 5,
+            "command": "mneme hook claude-code user-prompt-submit --source cli",
+            "onFailure": "continue"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 5,
+            "command": "mneme hook claude-code pre-tool-use --source cli",
+            "onFailure": "continue"
+          }
+        ],
+        "matcher": "Agent|Task"
+      }
+    ]
+  }
+}

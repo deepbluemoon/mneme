@@ -1,0 +1,27 @@
+[project]
+name = "mneme"
+version = "0.1.0"
+description = "Personal context across coding agents: capture, compact, and re-inject your prompts locally"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/deepbluemoon/mneme"
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+mneme = "mneme.cli:main"
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["mneme"]
+
+[tool.setuptools.package-data]
+mneme = ["*.sql"]

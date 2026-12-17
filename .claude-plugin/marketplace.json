@@ -1,0 +1,11 @@
+{
+  "name": "mneme",
+  "owner": {"name": "deepbluemoon"},
+  "plugins": [
+    {
+      "name": "mneme",
+      "source": "./",
+      "description": "Personal context across coding agents: capture, compact, and re-inject your prompts locally."
+    }
+  ]
+}

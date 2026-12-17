@@ -1,0 +1,149 @@
+"""Read the local capture, writer, and snapshot status."""
+import argparse
+import json
+import os
+import shlex
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+
+from .home import home, local_dir
+from .lock import Lease
+from .signals import codex_home
+from .store import LegacySchemaError, active_number, check_snapshot_schema
+
+
+def _capture_status(channel: str) -> str:
+    if channel == "codex":
+        config = codex_home() / "hooks.json"
+    elif channel == "cursor":
+        config = Path.home() / ".cursor/hooks.json"
+    else:
+        config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "settings.json"
+    try:
+        settings = json.loads(config.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return "none"
+    except (OSError, ValueError, RecursionError):
+        return "unknown"
+    if not isinstance(settings, dict) or not isinstance(hooks := settings.get("hooks", {}), dict):
+        return "unknown"
+    # The Claude Code plugin ships the same hooks in hooks/hooks.json, outside settings.json.
+    plugins = settings.get("enabledPlugins") if channel == "claude-code" else None
+    if isinstance(plugins, dict) and any(k.startswith("mneme@") and v is True for k, v in plugins.items()):
+        return "active"
+    if channel == "cursor":
+        hooks = {"beforeSubmitPrompt": hooks.get("beforeSubmitPrompt")}
+    for groups in hooks.values():
+        if not isinstance(groups, list):
+            continue
+        for group in groups:
+            if not isinstance(group, dict):
+                continue
+            handlers = [group] if channel == "cursor" else group.get("hooks")
+            if not isinstance(handlers, list):
+                continue
+            for handler in handlers:
+                command = handler.get("command") if isinstance(handler, dict) else None
+                if not isinstance(command, str):
+                    continue
+                try:
+                    args = shlex.split(command)
+                except ValueError:
+                    continue
+                if args and Path(args[0]).name in ("mneme", "mneme.exe") and args[1:3] == ["hook", channel]:
+                    # shortcut: inspect installation, check runtime trust when Codex exposes it.
+                    return "active"
+    return "none"
+
+
+def _read_lease(path: Path) -> Lease | None:
+    try:
+        lease = Lease(**json.loads(path.read_text(encoding="utf-8")))
+    except (OSError, ValueError, TypeError, RecursionError):
+        return None
+    if isinstance(lease.device_id, str) and lease.device_id and type(lease.epoch) is int and lease.epoch >= 0:
+        return lease
+    return None
+
+
+def _count(directory: Path) -> int:
+    try:
+        return sum(path.is_file() for path in directory.glob("*.json"))
+    except OSError:
+        return 0
+
+
+def _compact_status(path: Path) -> dict | None:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def read_status() -> dict:
+    root, local = home(), local_dir()
+
+    # Calling device_id() would register an installation during a diagnostic.
+    try:
+        ident = (local / "device_id").read_text(encoding="ascii").strip() or None
+    except (OSError, UnicodeError):
+        ident = None
+    snapshot_at = None
+    try:
+        number = active_number(root)
+        if number is not None:
+            mtime = (root / f"agent{number}.db").stat().st_mtime
+            snapshot_at = datetime.fromtimestamp(mtime, UTC).isoformat(
+                timespec="milliseconds"
+            ).replace("+00:00", "Z")
+    except (OSError, ValueError, OverflowError):
+        number = None
+    filename = f"agent{number if number is not None else 0}.db"
+    for path in (root / filename, local / filename):
+        if path.is_file() and not path.is_symlink():
+            check_snapshot_schema(path)
+    lease = _read_lease(root / f"agent{number if number is not None else 0}.db.lock")
+    return {
+        "device_id": ident,
+        "writer": lease.device_id if lease else None,
+        "epoch": lease.epoch if lease else None,
+        "active_db": number,
+        "snapshot_at": snapshot_at,
+        "queue": _count(local / "queue"),
+        "quarantined": _count(local / "quarantine"),
+        "compact": _compact_status(local / "compact-status.json"),  # T022: 마지막 compact 결과
+        "capture": {channel: _capture_status(channel) for channel in ("claude-code", "codex", "cursor")},
+    }
+
+
+def status_main(argv) -> int:
+    parser = argparse.ArgumentParser(prog="mneme status")
+    parser.add_argument("--json", action="store_true")
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit:
+        return 0
+    try:
+        status = read_status()
+    except LegacySchemaError as error:
+        print(f"mneme status: {error}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(status))
+    else:
+        print(f"Device {status['device_id'] or '-'}  Writer {status['writer'] or '-'}"
+              f"  Epoch {status['epoch'] if status['epoch'] is not None else '-'}")
+        snapshot = "-" if status["active_db"] is None else f"agent{status['active_db']}.db"
+        print(f"Snapshot {snapshot}  Updated {status['snapshot_at'] or '-'}")
+        print(f"Queued {status['queue']}  Quarantined {status['quarantined']}")
+        compact = status["compact"]
+        if compact:
+            if compact.get("held"):  # 보류 사유와 다음 시도 조건을 한 줄로
+                print(f"Compact  held {compact['held']}  next {compact.get('next_try') or '-'}"
+                      f"  at {compact.get('at') or '-'}")
+            else:
+                print("Compact  " + json.dumps(compact, ensure_ascii=False))
+        print("Capture  " + "  ".join(f"{name} {value}" for name, value in status["capture"].items()))
+    return 0
