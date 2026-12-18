@@ -7,7 +7,7 @@ import tomllib
 
 import pytest
 
-from mneme import mcp_install
+from mneme import mcp_install, setup
 from mneme.cli import main
 
 
@@ -32,6 +32,39 @@ def _answer(monkeypatch, text):
     stdin = io.StringIO(text)
     monkeypatch.setattr(stdin, "isatty", lambda: True)
     monkeypatch.setattr(sys, "stdin", stdin)
+
+
+def test_setup_yes_does_not_read_noninteractive_stdin(clients, monkeypatch, capsys):
+    class UnreadableStdin(io.StringIO):
+        def read(self, *args, **kwargs):
+            pytest.fail("setup must not read noninteractive stdin with --yes")
+
+        readline = read
+
+    monkeypatch.setattr(sys, "stdin", UnreadableStdin())
+    monkeypatch.delenv("MNEME_IMPORT_HISTORY", raising=False)
+    clients["codex"].parent.mkdir()
+    assert main(["setup", "--yes", "--json"]) == 0
+    result = capsys.readouterr()
+    assert "[y/N]" not in result.err
+    setup = json.loads(result.out)
+    assert setup["consented"] and setup["mcp"]["codex"]["status"] == "added"
+
+
+def test_setup_registers_mcp_before_history_import_fails(clients, monkeypatch, capsys):
+    config = clients["codex"]
+    config.parent.mkdir()
+    monkeypatch.delenv("MNEME_IMPORT_HISTORY", raising=False)
+
+    def fail_import(*args, **kwargs):
+        assert "mneme" in tomllib.loads(config.read_text())["mcp_servers"]
+        raise OSError("history unreadable")
+
+    monkeypatch.setattr(setup, "_import_all", fail_import)
+    assert main(["setup", "--yes", "--json"]) == 1
+    result = capsys.readouterr()
+    assert "mneme setup: OSError" in result.err
+    assert json.loads(result.out)["mcp"]["codex"] == {"status": "added"}
 
 
 def test_setup_registers_installed_clients_and_preserves_settings(clients, tmp_path, capsys):

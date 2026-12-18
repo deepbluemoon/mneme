@@ -5,8 +5,15 @@
         "hooks": [
           {
             "type": "command",
+            "async": true,
+            "command": "uv run --no-project --no-config --offline --no-python-downloads --python \">=3.11\" --directory \"${PLUGIN_ROOT}\" python -I -B \"${PLUGIN_ROOT}/mneme_plugin.py\" maintenance",
+            "commandWindows": "uv run --no-project --no-config --offline --no-python-downloads --python \">=3.11\" --directory \"$env:PLUGIN_ROOT\" python -I -B \"$env:PLUGIN_ROOT/mneme_plugin.py\" maintenance"
+          },
+          {
+            "type": "command",
             "timeout": 10,
-            "command": "sh \"${PLUGIN_ROOT}/hooks/run-codex.sh\" session-start"
+            "command": "uv run --no-project --no-config --offline --no-python-downloads --python \">=3.11\" --directory \"${PLUGIN_ROOT}\" python -I -B \"${PLUGIN_ROOT}/mneme_plugin.py\" hook codex session-start --source cli",
+            "commandWindows": "uv run --no-project --no-config --offline --no-python-downloads --python \">=3.11\" --directory \"$env:PLUGIN_ROOT\" python -I -B \"$env:PLUGIN_ROOT/mneme_plugin.py\" hook codex session-start --source cli"
           }
         ]
       }
@@ -17,7 +24,8 @@
           {
             "type": "command",
             "timeout": 5,
-            "command": "sh \"${PLUGIN_ROOT}/hooks/run-codex.sh\" user-prompt-submit"
+            "command": "uv run --no-project --no-config --offline --no-python-downloads --python \">=3.11\" --directory \"${PLUGIN_ROOT}\" python -I -B \"${PLUGIN_ROOT}/mneme_plugin.py\" hook codex user-prompt-submit --source cli; exit 0",
+            "commandWindows": "uv run --no-project --no-config --offline --no-python-downloads --python \">=3.11\" --directory \"$env:PLUGIN_ROOT\" python -I -B \"$env:PLUGIN_ROOT/mneme_plugin.py\" hook codex user-prompt-submit --source cli; exit 0"
           }
         ]
       }

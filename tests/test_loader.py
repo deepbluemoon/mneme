@@ -4,6 +4,7 @@ import sqlite3
 import subprocess
 import sys
 from contextlib import closing
+from pathlib import Path
 
 import pytest
 
@@ -47,6 +48,22 @@ def _rpc(method, ident=None, **params):
     if ident is not None:
         message["id"] = ident
     return json.dumps(message, ensure_ascii=False).encode() + b"\n"
+
+
+def test_claude_mcp_is_declared_in_the_plugin_manifest(storage, tmp_path):
+    root = Path(__file__).resolve().parents[1]
+    assert not (root / ".mcp.json").exists()
+    manifest = json.loads((root / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
+    server = manifest["mcpServers"]["mneme"]
+    assert (server["type"], server["command"]) == ("stdio", "uv")
+    args = server["args"]
+    python_args = [arg.replace("${CLAUDE_PLUGIN_ROOT}", str(root))
+                   for arg in args[args.index("python") + 1:]]
+    initialize = _rpc("initialize", 1, protocolVersion="2025-06-18", capabilities={},
+                      clientInfo={"name": "test", "version": "1"})
+    child = subprocess.run([sys.executable, *python_args], cwd=tmp_path,
+                           input=initialize, capture_output=True, timeout=10, check=True)
+    assert json.loads(child.stdout)["result"]["serverInfo"]["name"] == "mneme"
 
 
 def _mcp(*requests, version="2025-06-18"):

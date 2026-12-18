@@ -79,9 +79,10 @@ def test_published_only_and_previous_summary_scope(storage):
     assert [item["id"] for item in timeline(scope="previous_summary", **SESSION)["items"]] == [_id(2)]
     assert [item["id"] for item in search("fixture")["items"]] == [_id(4), _id(3)]
     assert [item["id"] for item in search("fixture", scope="previous_summary")["items"]] == [_id(2)]
-    if query._index is not None:
-        assert query._index.execute("SELECT id FROM prompts").fetchall() == [(_id(2),)]
-        assert query._index.execute("PRAGMA database_list").fetchone()[2] == ""
+    index = next(reversed(query._indexes.values()))
+    if index is not None:
+        assert index.execute("SELECT id FROM prompts").fetchall() == [(_id(2),)]
+        assert index.execute("PRAGMA database_list").fetchone()[2] == ""
     assert get_records([_ref(0, 2)], scope="previous_summary")["items"][0]["actor"] is None
     for refs, scope in (([_ref(0, 2)], "active"), ([_ref(0, 2), _ref(0, 1)], "previous_summary"),
                         ([_ref(1, 4)], "previous_summary")):
@@ -119,9 +120,9 @@ def test_stale_cache_is_root_and_number_scoped(storage, monkeypatch):
 def test_republish_preserves_open_generation_and_refreshes_same_mtime(storage):
     path = _publish(storage, 0, (1, {}))
     assert [item["id"] for item in search("fixture")["items"]] == [_id(1)]
-    original_index = query._index
+    original_index = next(reversed(query._indexes.values()))
     assert search("record")["items"][0]["id"] == _id(1)
-    assert query._index is original_index
+    assert next(reversed(query._indexes.values())) is original_index
     root, cache = loader.context_paths()
     db, timestamp, _ = loader.open_snapshot(root, cache, 0)
     with closing(db):
@@ -277,7 +278,7 @@ def test_search_literals_and_missing_trigram(storage, monkeypatch):
     for term, ids in cases.items():
         assert [item["id"] for item in indexed[term]["items"]] == [_id(n) for n in ids]
 
-    search("fixture", scope="previous_summary")
+    query.close_search_index()
     connect = sqlite3.connect
 
     class MissingTrigram(sqlite3.Connection):
@@ -291,7 +292,41 @@ def test_search_literals_and_missing_trigram(storage, monkeypatch):
 
     monkeypatch.setattr(sqlite3, "connect", without_trigram)
     assert {term: search(term) for term in cases} == indexed
-    assert query._index is None
+    assert list(query._indexes.values()) == [None]
+
+
+def test_search_reuses_both_scopes_and_closes_indexes(storage, monkeypatch):
+    _publish(storage, 0, (1, {"kind": "summary"}))
+    _publish(storage, 1, (2, {}))
+    query.close_search_index()
+    built = []
+    build = query._build_index
+
+    def track(db, archived):
+        index = build(db, archived)
+        built.append(index)
+        return index
+
+    monkeypatch.setattr(query, "_build_index", track)
+    for _ in range(3):
+        assert search("fixture")["items"][0]["id"] == _id(2)
+        assert search("fixture", scope="previous_summary")["items"][0]["id"] == _id(1)
+    assert len(built) == 2
+    query.close_search_index()
+    assert not query._indexes
+    for index in built:
+        if index is not None:
+            with pytest.raises(sqlite3.ProgrammingError):
+                index.execute("SELECT 1")
+
+
+def test_search_cli_guides_dash_prefixed_query(storage, capsys):
+    _publish(storage, 0, (1, {"content": "Example: -foo"}))
+    assert main(["search", "-foo"]) == 2
+    error = json.loads(capsys.readouterr().err)["error"]
+    assert error["code"] == "invalid_field" and "mneme search -- <query>" in error["hint"]
+    assert main(["search", "--", "-foo"]) == 0
+    assert json.loads(capsys.readouterr().out)["items"][0]["id"] == _id(1)
 
 
 def test_search_order_limit_and_budget(storage):

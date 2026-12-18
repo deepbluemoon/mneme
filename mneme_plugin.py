@@ -1,9 +1,11 @@
 """Run the bundled mneme source with Python 3.11 or newer."""
 import sys
+from contextlib import redirect_stdout
+from os import devnull
 from pathlib import Path
 
 if sys.version_info < (3, 11):
-    sys.exit("The mneme plugin requires Python 3.11 or newer (python3).")
+    sys.exit("mneme needs Python 3.11 or newer. Run uv python find '>=3.11' in the agent's environment.")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -18,8 +20,9 @@ if __name__ == "__main__":
         from mneme.capture import capture_disabled
 
         if not capture_disabled():
-            for command in (["import", "--all", "--incremental"], ["ingest", "--once"], ["compact", "--auto"]):
-                main(command)
+            with open(devnull, "w", encoding="utf-8") as sink, redirect_stdout(sink):
+                for command in (["import", "--all", "--incremental"], ["ingest", "--once"], ["compact", "--auto"]):
+                    main(command)
     elif args[:1] == ["hook-worker"]:
         from mneme.hooks import _run_hook
 

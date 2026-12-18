@@ -1,6 +1,8 @@
 import io
 import json
 import os
+import shlex
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -34,18 +36,50 @@ def run_hook(channel, event, payload):
                           input=json.dumps(payload), capture_output=True, text=True, timeout=5)
 
 
-@pytest.mark.skipif(os.name == "nt", reason="POSIX plugin launcher")
-def test_codex_plugin_opt_out_never_starts_capture_or_maintenance(paths, tmp_path, monkeypatch):
-    uv = tmp_path / "uv"
-    uv.write_text('#!/bin/sh\nmkdir -p "$MNEME_HOME" "$MNEME_LOCAL"\n')
-    uv.chmod(0o755)
-    monkeypatch.setenv("PATH", f'{tmp_path}{os.pathsep}{os.environ["PATH"]}')
+def test_codex_plugin_opt_out_never_starts_capture_or_maintenance(paths, monkeypatch):
     monkeypatch.setenv("MNEME_CAPTURE", "off")
-    launcher = Path(__file__).resolve().parents[1] / "hooks/run-codex.sh"
-    for event in ("session-start", "user-prompt-submit"):
-        result = subprocess.run(["sh", str(launcher), event], capture_output=True, text=True, timeout=5)
-        assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
+    root = Path(__file__).resolve().parents[1]
+    config = json.loads((root / "hooks/codex.json").read_text(encoding="utf-8"))["hooks"]
+    for groups in config.values():
+        for handler in groups[0]["hooks"]:
+            posix = shlex.split(handler["command"].removesuffix("; exit 0"))
+            windows = shlex.split(handler["commandWindows"].removesuffix("; exit 0"))
+            assert [arg.replace("$env:PLUGIN_ROOT", "${PLUGIN_ROOT}") for arg in windows] == posix
+            assert posix[0] == "uv"
+            args = posix[posix.index("python") + 1:]
+            args = [arg.replace("${PLUGIN_ROOT}", str(root)) for arg in args]
+            result = subprocess.run([sys.executable, *args], input="{}", capture_output=True, text=True, timeout=5)
+            assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
     assert all(not path.exists() for path in paths)
+
+
+@pytest.mark.parametrize("shell", ["sh", "powershell"])
+def test_bundled_capture_hooks_do_not_block_when_uv_fails(tmp_path, monkeypatch, shell):
+    executable = shutil.which(shell) or (shutil.which("pwsh") if shell == "powershell" else None)
+    if executable is None or (shell == "sh" and os.name == "nt"):
+        pytest.skip(f"{shell} hook shell unavailable")
+    if os.name == "nt":
+        (tmp_path / "uv.cmd").write_text("@echo off\necho fake uv error 1>&2\nexit /b 2\n")
+    else:
+        uv = tmp_path / "uv"
+        uv.write_text("#!/bin/sh\necho fake uv error >&2\nexit 2\n")
+        uv.chmod(0o755)
+    monkeypatch.setenv("PATH", f'{tmp_path}{os.pathsep}{os.environ["PATH"]}')
+    root = Path(__file__).resolve().parents[1]
+    plugin = str(tmp_path / "plugin with spaces")
+    monkeypatch.setenv("PLUGIN_ROOT", plugin)
+    launcher = [executable, "-c"] if shell == "sh" else [executable, "-NoProfile", "-NonInteractive", "-Command"]
+    timeout = 5 if shell == "sh" else 30
+    for filename, events in (("hooks.json", ("UserPromptSubmit", "PreToolUse")),
+                             ("codex.json", ("UserPromptSubmit",))):
+        config = json.loads((root / "hooks" / filename).read_text(encoding="utf-8"))["hooks"]
+        for event in events:
+            handler = config[event][0]["hooks"][0]
+            command = handler.get("commandWindows", handler["command"]) if shell == "powershell" else handler["command"]
+            command = command.replace("${CLAUDE_PLUGIN_ROOT}", plugin)
+            result = subprocess.run([*launcher, command], input="{}", capture_output=True, text=True, timeout=timeout)
+            assert (result.returncode, result.stdout) == (0, "")
+            assert "fake uv error" in result.stderr
 
 
 @pytest.mark.parametrize(("channel", "prefix"), [("claude-code", "cc:"), ("codex", "codex:")])
@@ -327,14 +361,16 @@ def test_hook_actor_evidence(paths):
     ("codex-tui", "cli", "unknown"),
     ("Codex Desktop", json.dumps({"subagent": {}}), "orchestrator"),
 ])
-def test_hook_codex_desktop_actor(paths, originator, source, actor):
+def test_hook_codex_desktop_actor(paths, monkeypatch, originator, source, actor):
     root, _ = paths
     state = root.parent / "custom-codex"
     state.mkdir()
     with closing(sqlite3.connect(state / "state_5.sqlite")) as db, db:
         db.execute("CREATE TABLE threads(id, source, originator)")
         db.execute("INSERT INTO threads VALUES ('test', ?, ?)", (source, originator))
-    run_hook("codex", "user-prompt-submit", {"session_id": "test", "prompt": "hello"})
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"session_id": "test", "prompt": "hello"})))
+    # Actor attribution can be tested independently of the hook's wall-clock deadline.
+    assert hooks._run_hook(["codex", "user-prompt-submit"], set_alarm=False) == 0
     assert ingest_once()["ingested"] == 1
     with closing(sqlite3.connect(root / "agent0.db")) as db:
         assert db.execute("SELECT actor, originator FROM records").fetchone() == (actor, originator)

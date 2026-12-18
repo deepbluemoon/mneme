@@ -194,6 +194,9 @@ def setup_main(argv):
             consent = False
         result["consented"] = consent
         skipped = _save_decision(path, consent, args.skip, interactive=interactive or history_disabled)
+        result["mcp"] = register(yes=args.yes, stream=stream, skipped=skipped.union(args.skip),
+                                 interactive=interactive)
+        status = int(any(item["status"] in ("failed", "conflict") for item in result["mcp"].values()))
         if history_disabled:
             print("MNEME_IMPORT_HISTORY=off로 과거 기록을 건너뜁니다.", file=stream)
         elif not consent:
@@ -203,15 +206,11 @@ def setup_main(argv):
         else:
             result["imports"] = _import_all(detected, skipped)
             result["ingest"] = ingest_pending()
-            status = int(any(stats["errors"] for stats in result["imports"].values()))
+            status |= int(any(stats["errors"] for stats in result["imports"].values()))
             if not args.json:
                 for name, stats in result["imports"].items():
                     print(f"{name} 추가 {stats['accepted']}건, 중복 {stats['duplicate']}건, 오류 {stats['errors']}건")
                 print(f"적재 {result['ingest']['ingested']}건")
-        result["mcp"] = register(yes=args.yes, stream=stream, skipped=skipped.union(args.skip),
-                                 interactive=interactive)
-        if any(item["status"] in ("failed", "conflict") for item in result["mcp"].values()):
-            status = 1
     except (OSError, ValueError, sqlite3.Error) as error:
         print(f"mneme setup: {type(error).__name__}", file=sys.stderr)
         status = 1

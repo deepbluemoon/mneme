@@ -1,9 +1,19 @@
 {
   "mcpServers": {
     "mneme": {
-      "command": "sh",
+      "command": "uv",
       "args": [
-        "./hooks/run-codex.sh",
+        "run",
+        "--no-project",
+        "--no-config",
+        "--offline",
+        "--no-python-downloads",
+        "--python",
+        ">=3.11",
+        "python",
+        "-I",
+        "-B",
+        "./mneme_plugin.py",
         "mcp"
       ],
       "cwd": ".",

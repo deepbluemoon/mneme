@@ -3,7 +3,7 @@ import argparse
 import sqlite3
 import sys
 import warnings
-from collections import Counter
+from collections import Counter, OrderedDict
 from contextlib import closing, contextmanager
 from datetime import date
 from threading import Lock
@@ -16,8 +16,8 @@ FILTERS = (*TEXT_FIELDS, "from", "to", "scope")
 COLUMNS = ("id", "kind", "created_at", "token_count", *TEXT_FIELDS)
 
 _index_lock = Lock()
-_index_key = None
-_index = None
+_indexes = OrderedDict()
+_INDEX_LIMIT = 2
 
 
 class QueryError(ValueError):
@@ -194,25 +194,34 @@ def _build_index(db, archived):
 
 
 def _search_candidates(db, key, archived, query):
-    global _index_key, _index
+    if db is None or len(query) < 3:
+        return None
     with _index_lock:
-        if key != _index_key:
-            if _index is not None:
-                _index.close()
-            _index_key = _index = None
-        if db is None or len(query) < 3:
-            return None
-        if _index_key is None:
-            _index = _build_index(db, archived)
-            _index_key = key
-        if _index is None:
+        if key not in _indexes:
+            for old_key in tuple(_indexes):
+                if old_key[:-1] == key[:-1]:
+                    old_index = _indexes.pop(old_key)
+                    if old_index is not None:
+                        old_index.close()
+            _indexes[key] = _build_index(db, archived)
+            if len(_indexes) > _INDEX_LIMIT:
+                _, oldest = _indexes.popitem(last=False)
+                if oldest is not None:
+                    oldest.close()
+        _indexes.move_to_end(key)
+        index = _indexes[key]
+        if index is None:
             return None
         phrase = '"' + query.replace("\x00", " ").replace('"', '""') + '"'
-        return {ident for ident, in _index.execute("SELECT id FROM prompts WHERE prompts MATCH ?", (phrase,))}
+        return {ident for ident, in index.execute("SELECT id FROM prompts WHERE prompts MATCH ?", (phrase,))}
 
 
 def close_search_index():
-    _search_candidates(None, None, False, "")
+    with _index_lock:
+        for index in _indexes.values():
+            if index is not None:
+                index.close()
+        _indexes.clear()
 
 
 def search(query=None, *, paths=None, **args) -> dict:
@@ -328,7 +337,10 @@ def _cli(argv, command, run):
         print(envelope.encode(result).decode(), file=sys.stderr)
         return 2 if error.code == "invalid_field" else 1
     except ValueError:
-        print('{"error":{"code":"invalid_field","retryable":false}}', file=sys.stderr)
+        error = {"code": "invalid_field", "retryable": False}
+        if command == "search":
+            error["hint"] = "Use mneme search -- <query> for a query that starts with '-'."
+        print(envelope.encode({"error": error}).decode(), file=sys.stderr)
         return 2
     except SystemExit as exit_status:
         return exit_status.code

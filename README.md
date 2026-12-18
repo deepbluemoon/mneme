@@ -20,7 +20,7 @@ mneme collects prompts from Claude Code, Codex, Cursor, and agy on your device. 
 
 ## Install in one line
 
-> **Before installing a plugin or hook.** Installation counts as consent to import past agent records on the first session start. Set `MNEME_IMPORT_HISTORY=off` before the first launch to skip that import, or `MNEME_CAPTURE=off` to stop all capture. Use `mneme setup` to choose tools individually. Core, retrieved records, and records selected for compaction go to the models you use. Standalone CLI and skill-only installations do not enable hooks. See [Privacy](#-privacy).
+> **Before installing.** Installing the plugin, hook, or skill counts as consent to import past agent records. The plugin or hook imports on first session start. With the skills CLI, the agent can install the mneme CLI and run setup on first use. Set `MNEME_IMPORT_HISTORY=off` before the first launch to skip history import, or `MNEME_CAPTURE=off` to stop capture and skip automatic skill setup. Use `mneme setup` to choose tools individually. Core, retrieved records, and records selected for compaction go to the models you use. See [Privacy](#-privacy).
 
 **Claude Code** — Run these two commands in order inside Claude Code.
 
@@ -38,7 +38,7 @@ mneme collects prompts from Claude Code, Codex, Cursor, and agy on your device. 
 codex plugin marketplace add deepbluemoon/mneme && codex plugin add mneme@mneme
 ```
 
-**Skills CLI** — Install the skill instructions.
+**Skills CLI** — Install the skill with first-use setup.
 
 ```sh
 npx skills add deepbluemoon/mneme --skill mneme
@@ -67,9 +67,11 @@ uv tool install git+https://github.com/deepbluemoon/mneme
 
 ## 🚀 Quick start
 
-- The **Claude Code plugin** includes the skill, capture hooks, and local MCP. It needs `python3` version 3.11 or later on PATH.
-- The **Codex plugin** includes the same components. It needs `uv`, Python 3.11 or later, and a POSIX shell. After installation, review and trust the hooks in `/hooks`, then start a new session.
-- Both plugins run their bundled code for capture and MCP. Install the standalone CLI if you want to run `mneme` commands in a terminal. The skills CLI installs the skill instructions only.
+- Both plugins include the skill, capture hooks, and local MCP. Put `uv` on the agent's PATH and install Python 3.11 or later. The bundles use an installed interpreter and source files from the plugin.
+- Upgrading on macOS from a release that used `python3` directly? [Install uv](https://docs.astral.sh/uv/getting-started/installation/) and restart the agent so capture, Core, and MCP can start.
+- In Codex, review and trust the hooks in `/hooks` (CLI) or **Settings → Hooks** (app), then start a new local session.
+- Both plugins run their bundled code for capture and MCP. Install the standalone CLI to run `mneme` commands in a terminal.
+- With the skills CLI, the agent looks for mneme MCP tools and the CLI on PATH or in `uv tool dir --bin` on the first turn. If neither is available, it uses `uv` to install the CLI, then runs `mneme setup --yes` unless a setup decision already exists. It also runs setup for an existing CLI when capture is absent and there is no saved decision. If `uv` is missing, the agent gives the install command and continues. The skill itself adds no capture hooks.
 - The first SessionStart imports previous records in the background when no decision has been saved. Run the optional `mneme setup` to choose which tools to import. Start your agent with `MNEME_IMPORT_HISTORY=off` to skip history import while continuing to capture new prompts.
 
 <details>
@@ -91,14 +93,50 @@ Choose either the plugin hooks or manually registered hooks for each client to a
 <summary><b>What the optional <code>mneme setup</code> does</b></summary>
 
 1. Lists the tools it finds and shows whether they have importable history.
-2. Imports and ingests supported history if you agree. Use `--skip <tool>` to exclude a tool. Declining keeps capture for new prompts.
-3. Offers to register MCP per tool. Setup skips Claude Code and Codex when their mneme plugin is enabled. For manual registration, it backs up existing settings and reports conflicting entries.
+2. Asks about history import and offers to register MCP per tool. Setup skips Claude Code and Codex when their mneme plugin is enabled. For manual registration, it backs up existing settings and reports conflicting entries.
    - For Claude Code, setup uses `claude mcp add --scope user` when the executable is available and supported.
    - For new manual Codex registrations, setup adds `default_tools_approval_mode = "approve"`. For a matching entry that lacks this setting, it reports `approval_missing` and preserves the entry.
+
+3. Imports and ingests supported history if you agree. Large imports can take several minutes. Use `--skip <tool>` to exclude a tool. Declining keeps capture for new prompts.
 
 Use `mneme setup --yes` to accept import and MCP registration noninteractively. `MNEME_IMPORT_HISTORY=off` still skips history import.
 
 </details>
+
+## Windows
+
+Install uv and Python from PowerShell. After WinGet finishes, reopen PowerShell so it sees the new PATH.
+
+```powershell
+winget install --id astral-sh.uv -e
+```
+
+```powershell
+uv python install 3.13
+Get-Command uv
+uv python find '>=3.11'
+```
+
+An existing Python 3.11 or newer also works if uv finds it. Use the [plugin install commands above](#install-in-one-line). Use native PowerShell for Codex on Windows, review its hooks, and start a new local session. The bundled launchers do not need a `python3` alias or Git Bash. The standalone Git install requires Git on PATH.
+
+- The default store is `%USERPROFILE%\mneme-home`. Device-local state is in `%USERPROFILE%\.local\share\mneme`. Use absolute paths for `MNEME_HOME` and `MNEME_LOCAL` overrides so hooks and MCP share the same store.
+- mneme uses UTF-8 for its CLI and MCP streams. PowerShell can decode native command output using the console encoding (for example, CP949) when piping it or assigning it to a variable. If the text is garbled, run `[Console]::OutputEncoding = [Text.Encoding]::UTF8` in that PowerShell session before capturing the output.
+- Claude Code does not auto-update plugins from the mneme marketplace by default. Run `/plugin marketplace update mneme` to refresh the listing and use **Update now** on `mneme` in the Installed tab to update the plugin.
+- Use the bundled plugins for SessionStart on native Windows. The standalone Claude Code and Codex hook previews still use POSIX syntax for SessionStart. Some history adapters require macOS paths or formats. WSL is a separate environment and needs its own uv, Python, and configuration.
+
+## Desktop apps and IDEs
+
+These paths are for **local sessions**. Cloud sessions do not use the mneme database on your computer.
+
+| Environment | Install | Prompt capture and Core | MCP |
+|---|---|---|---|
+| Claude Desktop **Code** tab | In a local session, open **Add plugins** or **Plugins → Browse plugins**. If the repository marketplace is unavailable there, install at user scope in the CLI and use the same Claude Code settings. | Bundled hooks handle live capture and SessionStart. | Bundled local server. |
+| Claude Code for VS Code | Install at user scope from the Claude Code CLI with the same settings directory as the extension, then reload the window. | Bundled hooks in local Claude Code sessions. | Bundled local server. |
+| Claude Code for JetBrains | Install the JetBrains integration and the Claude Code CLI separately. Install mneme in Claude Code running in the IDE terminal. | Same as the connected local CLI. | Same as the connected local CLI. |
+| Codex in the ChatGPT desktop app | Add the repository marketplace with the Codex CLI, then select it in the app's Plugins directory. Use the same Codex home for both. Review hooks in **Settings → Hooks**. | Bundled hooks in trusted local sessions. | Bundled local server. |
+| Codex IDE extension | Use the standalone CLI, optionally install the skill with the Skills CLI, and register MCP in the extension's Codex settings. | Manual hooks where supported. On native Windows, use MCP for Core and recording. | Manual registration in the active `config.toml`. |
+
+GUI apps may start with a different PATH from a login shell. If hooks or MCP cannot start, verify that the environment starting the app can resolve `uv` and that `uv python find '>=3.11'` succeeds. On Windows use `Get-Command uv`. Add the directory containing uv to the user PATH and fully restart the app or IDE after changing it. If using manual MCP registration, open [the installation preview](#mcp-tools) and register the absolute path to the installed mneme executable. Workspace paths can differ between the app and terminal. Open the intended project before testing capture.
 
 ## 🔁 How it works
 
@@ -199,7 +237,7 @@ Incremental imports run in the background when Claude Code or Codex starts a ses
 
 ## 🔒 Privacy
 
-- **Consent to import.** Installing the plugin or a capture hook counts as consent to import past records. The first SessionStart saves that decision locally and starts the import if no decision exists. A previously saved refusal still applies. Use `MNEME_IMPORT_HISTORY=off` or `mneme setup` to control history import.
+- **Consent to import.** Installing the plugin, a capture hook, or the skill counts as consent to import past records. If there is no saved decision, the first SessionStart or the skill's first-use setup saves the decision locally and starts the import. A previously saved refusal still applies. Use `MNEME_IMPORT_HISTORY=off` or `mneme setup` to control history import.
 - **Storage.** mneme writes to local files under `MNEME_HOME` and `MNEME_LOCAL`. It reads agent history at its source and preserves the source files.
 - **Data sent to models.** The model used by your agent receives the injected Core and any records the agent retrieves through MCP or the CLI. Compaction sends the selected records to `MNEME_SUMMARIZER`, which defaults to `claude -p`. A local summarizer keeps that step on your device.
 - **Redaction.** mneme removes known secret patterns such as API keys, tokens, passwords, and private keys from stored copies. It records the redaction counts in `meta_json.redacted`. Original agent files retain their contents.
@@ -221,8 +259,8 @@ Incremental imports run in the background when Claude Code or Codex starts a ses
 mneme/            CLI, hooks, ingest, compaction, and MCP server
 skills/mneme/     Agent skill instructions (SKILL.md)
 hooks/            Claude Code and Codex plugin hooks
-.claude-plugin/   Claude Code plugin and marketplace manifests
-.codex-plugin/    Codex plugin manifest
+.claude-plugin/   Claude Code plugin manifest with bundled MCP, and marketplace manifest
+.codex-plugin/    Codex plugin manifest pointing to .mcp.codex.json
 .agents/plugins/  Codex marketplace manifest
 assets/           Icon
 docs/             Requirements, design decisions, and use cases

@@ -6,8 +6,18 @@
           {
             "type": "command",
             "async": true,
-            "command": "python3",
+            "command": "uv",
             "args": [
+              "run",
+              "--no-project",
+              "--no-config",
+              "--offline",
+              "--no-python-downloads",
+              "--python",
+              ">=3.11",
+              "--directory",
+              "${CLAUDE_PLUGIN_ROOT}",
+              "python",
               "-I",
               "-B",
               "${CLAUDE_PLUGIN_ROOT}/mneme_plugin.py",
@@ -18,9 +28,19 @@
           {
             "type": "command",
             "timeout": 10,
-            "command": "python3",
+            "command": "uv",
             "onFailure": "continue",
             "args": [
+              "run",
+              "--no-project",
+              "--no-config",
+              "--offline",
+              "--no-python-downloads",
+              "--python",
+              ">=3.11",
+              "--directory",
+              "${CLAUDE_PLUGIN_ROOT}",
+              "python",
               "-I",
               "-B",
               "${CLAUDE_PLUGIN_ROOT}/mneme_plugin.py",
@@ -40,18 +60,8 @@
           {
             "type": "command",
             "timeout": 5,
-            "command": "python3",
-            "onFailure": "continue",
-            "args": [
-              "-I",
-              "-B",
-              "${CLAUDE_PLUGIN_ROOT}/mneme_plugin.py",
-              "hook",
-              "claude-code",
-              "user-prompt-submit",
-              "--source",
-              "cli"
-            ]
+            "command": "uv run --no-project --no-config --offline --no-python-downloads --python \">=3.11\" --directory \"${CLAUDE_PLUGIN_ROOT}\" python -I -B \"${CLAUDE_PLUGIN_ROOT}/mneme_plugin.py\" hook claude-code user-prompt-submit --source cli; exit 0",
+            "onFailure": "continue"
           }
         ]
       }
@@ -62,18 +72,8 @@
           {
             "type": "command",
             "timeout": 5,
-            "command": "python3",
-            "onFailure": "continue",
-            "args": [
-              "-I",
-              "-B",
-              "${CLAUDE_PLUGIN_ROOT}/mneme_plugin.py",
-              "hook",
-              "claude-code",
-              "pre-tool-use",
-              "--source",
-              "cli"
-            ]
+            "command": "uv run --no-project --no-config --offline --no-python-downloads --python \">=3.11\" --directory \"${CLAUDE_PLUGIN_ROOT}\" python -I -B \"${CLAUDE_PLUGIN_ROOT}/mneme_plugin.py\" hook claude-code pre-tool-use --source cli; exit 0",
+            "onFailure": "continue"
           }
         ],
         "matcher": "Agent|Task"
