@@ -6,20 +6,20 @@
 
 # mneme
 
-**여러 코딩 에이전트를 오가도, 나를 기억하는 맥락은 하나로.**
+**Claude Code·Codex 등 AI 코딩 에이전트를 위한 지속 메모리.**
 
-Claude Code · Codex · Cursor · agy에 입력한 프롬프트를 로컬에 모으고,<br>
-요약과 **작업 방식 지침**으로 압축해 새 세션마다 다시 넣어 줍니다.
+mneme는 AI 코딩 에이전트가 세션이 바뀌어도 맥락을 유지하게 해 줍니다. Claude Code, Codex, Cursor, agy에 입력한 프롬프트를 내 컴퓨터의 SQLite 하나에 모으고, 프로젝트별로 결정·요구사항·해결한 문제를 요약합니다. Claude Code와 Codex는 세션을 시작할 때 이 맥락을 자동으로 받고, 다른 에이전트는 CLI나 MCP로 불러옵니다. 오래된 내용이 필요하면 에이전트가 로컬 MCP 서버로 직접 찾아봅니다.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-3b82f6.svg)](LICENSE)
 ![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3b82f6.svg)
 ![Dependencies](https://img.shields.io/badge/dependencies-0-3b82f6.svg)
 ![Claude Code plugin](https://img.shields.io/badge/Claude_Code-plugin-d97757.svg)
 ![MCP](https://img.shields.io/badge/MCP-5_tools-111827.svg)
+[![Security: A — Skills Directory](https://www.skillsdirectory.com/api/skills/deepbluemoon-mneme/badge)](https://www.skillsdirectory.com/skills/deepbluemoon-mneme)
 
 </div>
 
-## 한 줄 설치
+## 30초 설치
 
 > **설치 전 확인.** 플러그인·훅 설치는 첫 세션에서 과거 기록을 가져오는 데 동의한 것으로 봅니다. 스킬만 설치하면 CLI 설치나 setup 실행 전에 한 번 동의를 묻습니다. 과거 기록을 끄려면 첫 실행 전 `MNEME_IMPORT_HISTORY=off`를 설정하세요. `MNEME_CAPTURE=off`는 전체 수집과 스킬 설정을 건너뜁니다. 도구별 선택은 `mneme setup`에서 합니다. Core·조회 결과·압축 대상 원본은 사용하는 모델로 전달됩니다. [개인정보](#-개인정보)
 
@@ -42,6 +42,13 @@ codex plugin marketplace add deepbluemoon/mneme && codex plugin add mneme@mneme
 **다른 설치 방법** — 통합 스킬 CLI, CLI만 설치, Cursor·직접 훅 설정, Windows, 데스크톱 앱·IDE는 [docs/INSTALL.ko.md](docs/INSTALL.ko.md)를 보세요.
 
 **CLI만 설치** — `uv tool install git+https://github.com/deepbluemoon/mneme@v0.1.0`
+
+[skills.sh](https://skills.sh/deepbluemoon/mneme/mneme)에도 올라가 있습니다.
+
+**설치하면 무엇이 일어나나**
+- **모으는 것:** 내가 입력한 프롬프트와 한 에이전트가 다른 에이전트에 보낸 지시(예: Claude Code 하위 에이전트 지시). 에이전트 답변은 모으지 않습니다. 기록 가져오기는 에이전트가 만들거나 고치거나 옮기거나 지운 파일 경로도 남깁니다. 모두 내 컴퓨터의 SQLite에 저장하고, 알려진 비밀값은 저장 전에 가립니다. 첫 세션에는 지원 도구의 과거 프롬프트도 가져옵니다.
+- **모델로 가는 것:** Claude Code와 Codex에서는 새 세션마다 짧은 Core가 맥락에 들어갑니다(한도는 아래 FAQ). 요약할 기록은 설정한 요약기(기본 `claude -p`)로 갑니다. mneme 자체 서버는 없습니다.
+- **끄는 법:** `MNEME_CAPTURE=off`로 에이전트를 시작하면 수집하지 않고, `MNEME_IMPORT_HISTORY=off`면 과거 기록을 가져오지 않습니다. 기록은 `mneme forget`으로 가리고 `mneme forget --undo`로 되살립니다.
 
 ## 설치 전과 후
 
@@ -90,6 +97,16 @@ codex plugin marketplace add deepbluemoon/mneme && codex plugin add mneme@mneme
 - **🗜️ 쌓일수록 압축합니다** — 원본이 40만 토큰을 넘으면 오래된 것부터 나눠 요약합니다. 원본은 지우지 않습니다.
 - **🔎 잊은 것은 찾아봅니다** — 압축에서 빠진 옛 내용은 에이전트가 MCP `search`로 직접 찾습니다.
 - **🔒 내 기기에 저장합니다** — 표준 라이브러리만 쓰는 로컬 SQLite. 기록 전에 비밀값을 가립니다.
+
+## 왜 mneme인가
+
+| | 에이전트 내장 메모리 | 손으로 쓰는 CLAUDE.md / AGENTS.md | mneme |
+|---|---|---|---|
+| 여러 에이전트 | 보통 도구 하나 | 저장소마다 손으로 복사 | Claude Code·Codex·Cursor·agy가 한 저장소 공유 |
+| 저장하는 것 | 도구마다 다름 | 기억해서 적은 것 | 내 프롬프트와 에이전트 간 지시, 파일 경로. 대화 전체가 아님 |
+| 저장 위치 | 업체가 관리 | 저장소 | 로컬 SQLite, 의존성 0, 서버 없음 |
+| 프로젝트 이력 | 도구마다 다름 | 계속 고쳐 써야 함 | 프로젝트별 요약에 결정·문제-해결이 쌓임 |
+| 지우기·되돌리기 | 도구마다 다름 | git 기록 | `mneme forget` / `--undo`, 원본에서 `mneme rebuild` |
 
 ## 🚀 빠른 시작
 
@@ -221,6 +238,23 @@ Claude Code·Codex 플러그인에는 MCP가 포함됩니다. 수동 등록은 `
 - Core와 그 안의 요약에 작업 경로, 프로젝트 ID, 도메인 등이 포함되어 세션 시작 때 모델에 전달될 수 있습니다. 원치 않는 기록은 `mneme forget`으로 가릴 수 있습니다. 이미 만든 요약에는 해당 내용이 남을 수 있습니다.
 - **가림** — mneme가 저장하는 사본에는 기록 전에 알려진 비밀값 패턴(API 키·토큰·비밀번호·개인 키)을 가립니다. 가린 사실만 `meta_json.redacted`에 남습니다. 원래 에이전트의 기록 파일에는 적용되지 않습니다.
 - **동기화** — 클라우드 드라이브 폴더를 `MNEME_HOME`으로 쓰면 기록이 그 드라이브에 복제됩니다.
+
+## 자주 묻는 질문
+
+**내 프롬프트를 어딘가로 보내나요?**
+mneme 자체 서버는 없고, 기록은 내 컴퓨터의 SQLite에 저장합니다. 세션에 넣는 Core와 에이전트가 MCP로 찾아본 기록은 그 에이전트의 모델이 읽습니다. 요약할 기록은 설정한 요약기(기본 `claude -p`)로 전달됩니다.
+
+**Claude Code와 Codex에서 같이 쓸 수 있나요?**
+네. 각각 플러그인을 설치하면 같은 저장소에 씁니다. Claude Code에서 하던 일을 Codex에서 같은 맥락으로 이어 갑니다.
+
+**어떻게 끄거나 지우나요?**
+`MNEME_CAPTURE=off`는 그 세션의 수집을 끄고, `MNEME_IMPORT_HISTORY=off`는 과거 기록 가져오기를 건너뜁니다. `mneme forget`으로 고른 기록을 가리고 `mneme forget --undo`로 되살립니다. 원본은 남아 있어 되살릴 수 있습니다.
+
+**토큰을 얼마나 쓰나요?**
+세션 시작 때 자동으로 넣는 Core는 짧습니다. Codex는 추정 2,500토큰, Claude Code는 UTF-16 코드 단위 10,000개까지입니다. 에이전트가 `mneme context`나 MCP로 부르는 전체 Core의 기본 추정 예산은 6,000토큰(`cloud`), 3,000토큰(`local`)입니다. 대화 압축 뒤에는 짧은 Core만 다시 넣습니다. 요약은 기록이 충분히 쌓이면 내 `claude` CLI로 백그라운드에서 만듭니다.
+
+**어떤 도구를 지원하나요?**
+도구별 실시간 수집과 과거 기록 가져오기는 [지원 도구](#-지원-도구)를 보세요.
 
 ## 🩺 문제 해결
 

@@ -2,7 +2,7 @@
 
 [← README](../README.ko.md) · [English](INSTALL.md)
 
-[README](../README.ko.md#한-줄-설치)에는 Claude Code·Codex 플러그인 설치만 있습니다. 이 문서는 나머지 설치 방법과 플랫폼별 내용을 다룹니다.
+[README](../README.ko.md#30초-설치)에는 Claude Code·Codex 플러그인 설치만 있습니다. 이 문서는 나머지 설치 방법과 플랫폼별 내용을 다룹니다.
 
 ## 통합 스킬 CLI와 CLI만 설치
 
@@ -46,7 +46,7 @@ Get-Command uv
 uv python find '>=3.11'
 ```
 
-uv가 이미 설치한 Python 3.11 이상을 찾을 수 있으면 그 버전을 써도 됩니다. [README의 플러그인 설치 명령](../README.ko.md#한-줄-설치)을 따르세요. Windows의 Codex는 기본 PowerShell 환경에서 실행하고 훅을 신뢰한 뒤 새 로컬 세션을 시작합니다. 번들 실행에는 `python3` 별칭이나 Git Bash가 필요 없습니다. Git URL로 단독 CLI를 설치하려면 PATH에 Git이 필요합니다.
+uv가 이미 설치한 Python 3.11 이상을 찾을 수 있으면 그 버전을 써도 됩니다. [README의 플러그인 설치 명령](../README.ko.md#30초-설치)을 따르세요. Windows의 Codex는 기본 PowerShell 환경에서 실행하고 훅을 신뢰한 뒤 새 로컬 세션을 시작합니다. 번들 실행에는 `python3` 별칭이나 Git Bash가 필요 없습니다. Git URL로 단독 CLI를 설치하려면 PATH에 Git이 필요합니다.
 
 - 기본 저장소는 `%USERPROFILE%\mneme-home`, 기기 로컬 상태는 `%USERPROFILE%\.local\share\mneme`에 있습니다. `MNEME_HOME`과 `MNEME_LOCAL`을 바꿀 때는 훅과 MCP가 같은 저장소를 사용하도록 절대 경로를 지정하세요.
 - mneme의 CLI와 MCP는 UTF-8을 사용합니다. PowerShell에서 외부 명령의 출력을 파이프로 넘기거나 변수에 담으면 콘솔 인코딩(예: CP949)으로 해석되어 글자가 깨질 수 있습니다. 이 경우 같은 PowerShell 세션에서 `[Console]::OutputEncoding = [Text.Encoding]::UTF8`을 실행한 뒤 출력을 캡처하세요.

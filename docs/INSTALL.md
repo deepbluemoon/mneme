@@ -2,7 +2,7 @@
 
 [← README](../README.md) · [한국어](INSTALL.ko.md)
 
-The [README](../README.md#install-in-one-line) covers the Claude Code and Codex plugins. This page covers the other installs and platform details.
+The [README](../README.md#install-in-30-seconds) covers the Claude Code and Codex plugins. This page covers the other installs and platform details.
 
 ## Skills CLI and standalone CLI
 
@@ -46,7 +46,7 @@ Get-Command uv
 uv python find '>=3.11'
 ```
 
-An existing Python 3.11 or newer also works if uv finds it. Use the [plugin install commands in the README](../README.md#install-in-one-line). Use native PowerShell for Codex on Windows, review its hooks, and start a new local session. The bundled launchers do not need a `python3` alias or Git Bash. The standalone Git install requires Git on PATH.
+An existing Python 3.11 or newer also works if uv finds it. Use the [plugin install commands in the README](../README.md#install-in-30-seconds). Use native PowerShell for Codex on Windows, review its hooks, and start a new local session. The bundled launchers do not need a `python3` alias or Git Bash. The standalone Git install requires Git on PATH.
 
 - The default store is `%USERPROFILE%\mneme-home`. Device-local state is in `%USERPROFILE%\.local\share\mneme`. Use absolute paths for `MNEME_HOME` and `MNEME_LOCAL` overrides so hooks and MCP share the same store.
 - mneme uses UTF-8 for its CLI and MCP streams. PowerShell can decode native command output using the console encoding (for example, CP949) when piping it or assigning it to a variable. If the text is garbled, run `[Console]::OutputEncoding = [Text.Encoding]::UTF8` in that PowerShell session before capturing the output.

@@ -6,19 +6,20 @@
 
 # mneme
 
-**Carry your working context across coding agents.**
+**Persistent memory for Claude Code, Codex, and other AI coding agents.**
 
-mneme collects prompts from Claude Code, Codex, Cursor, and agy on your device. It turns them into summaries and **working preferences** that follow you into new sessions.
+mneme gives your coding agents context across sessions. It records the prompts you type in Claude Code, Codex, Cursor, and agy into one local SQLite store, summarizes them per project into decisions, requirements, and solved problems, and Claude Code and Codex receive it automatically when a session starts (other agents can fetch it through the CLI or MCP). You stop re-explaining your stack, your rules, and where you left off. A local MCP memory server lets agents search older prompts when they need details.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-3b82f6.svg)](LICENSE)
 ![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3b82f6.svg)
 ![Dependencies](https://img.shields.io/badge/dependencies-0-3b82f6.svg)
 ![Claude Code plugin](https://img.shields.io/badge/Claude_Code-plugin-d97757.svg)
 ![MCP](https://img.shields.io/badge/MCP-5_tools-111827.svg)
+[![Security: A — Skills Directory](https://www.skillsdirectory.com/api/skills/deepbluemoon-mneme/badge)](https://www.skillsdirectory.com/skills/deepbluemoon-mneme)
 
 </div>
 
-## Install in one line
+## Install in 30 seconds
 
 > **Before installing.** Installing a plugin or hook consents to history import on first session start. The standalone skill asks once before installing the CLI or running setup. Set `MNEME_IMPORT_HISTORY=off` before first launch to skip history import, or `MNEME_CAPTURE=off` to stop capture and skip skill setup. Use `mneme setup` to choose tools individually. Core, retrieved records, and records selected for compaction go to the models you use. See [Privacy](#-privacy).
 
@@ -41,6 +42,13 @@ codex plugin marketplace add deepbluemoon/mneme && codex plugin add mneme@mneme
 **Other ways to install** — Skills CLI, standalone CLI, Cursor and manual hooks, Windows, desktop apps and IDEs: see [docs/INSTALL.md](docs/INSTALL.md).
 
 **CLI only** — `uv tool install git+https://github.com/deepbluemoon/mneme@v0.1.0`
+
+Also listed on [skills.sh](https://skills.sh/deepbluemoon/mneme/mneme).
+
+**What happens after you install**
+- **Collected:** the prompts you type and the instructions one agent sends another (for example, Claude Code subagent prompts), not the agents' replies. History import also keeps the paths of files the agent created, edited, moved, or deleted. Everything goes into a local SQLite store. Known secret patterns are redacted before writing. The first session also imports earlier prompts from supported tools.
+- **Sent to a model:** in Claude Code and Codex, each new session starts with a short Core in its context (limits in the FAQ). Records chosen for summarizing go to your summarizer, `claude -p` by default. mneme runs no server of its own.
+- **Turn it off:** start the agent with `MNEME_CAPTURE=off` to stop capture or `MNEME_IMPORT_HISTORY=off` to skip history import. Hide records with `mneme forget` and restore them with `mneme forget --undo`.
 
 ## Before and after
 
@@ -91,6 +99,16 @@ The block's framing, section headings, and generated summaries are currently in 
 - **Summarize as records accumulate.** mneme summarizes older records in batches when uncompacted records exceed 400,000 tokens and retains the originals.
 - **Find details when you need them.** Agents can search older prompts with MCP.
 - **Keep storage local.** mneme uses SQLite through Python's standard library and redacts known secret patterns before writing.
+
+## Why mneme
+
+| | Built-in agent memory | Hand-written CLAUDE.md / AGENTS.md | mneme |
+|---|---|---|---|
+| Across agents | Usually one tool | Per repository, copied by hand | Claude Code, Codex, Cursor, and agy share one store |
+| What is stored | Varies by tool | What you remember to write | Your prompts and agent-to-agent instructions, plus file paths, not full transcripts |
+| Where it lives | Managed by the vendor | Your repository | Local SQLite, zero dependencies, no server |
+| Project history | Varies | Only if you keep editing it | Per-project summaries that accumulate decisions and solved problems |
+| Undo and rebuild | Varies | Git history | `mneme forget` / `--undo`, and `mneme rebuild` from the raw inbox |
 
 ## 🚀 Quick start
 
@@ -228,6 +246,23 @@ Incremental imports run in the background when Claude Code or Codex starts a ses
 - Core and its summaries may contain work paths, project IDs, and domains that are sent to the model at session start. Use `mneme forget` to hide unwanted records. Existing summaries may retain details from those records.
 - **Redaction.** mneme removes known secret patterns such as API keys, tokens, passwords, and private keys from stored copies. It records the redaction counts in `meta_json.redacted`. Original agent files retain their contents.
 - **Sync.** A cloud-drive folder used as `MNEME_HOME` syncs records to that drive.
+
+## FAQ
+
+**Does mneme send my prompts anywhere?**
+mneme has no server of its own, and records are stored in a local SQLite store. The Core given to a session and records an agent retrieves through MCP are read by that agent's model. Records selected for summarizing go to your configured summarizer, `claude -p` by default.
+
+**Can I use it with both Claude Code and Codex?**
+Yes. Install the plugin in each. Both write to the same store, so work started in Claude Code continues in Codex with the same context.
+
+**How do I turn it off or delete something?**
+`MNEME_CAPTURE=off` stops capture for that session and `MNEME_IMPORT_HISTORY=off` skips history import. `mneme forget` hides selected records and `mneme forget --undo` restores them. Originals are kept, so hidden records can come back.
+
+**How many tokens does it use?**
+The Core injected at session start is short: up to about 2,500 estimated tokens in Codex and 10,000 UTF-16 code units in Claude Code. The full Core that an agent requests with `mneme context` or MCP has a default estimated budget of 6,000 tokens (`cloud`) or 3,000 (`local`). After a conversation compaction, only the short Core is injected again. Summaries run in the background with your `claude` CLI once enough history accumulates.
+
+**Which tools are supported?**
+See [Supported tools](#-supported-tools) for live capture and history import by tool.
 
 ## 🩺 Troubleshooting
 
