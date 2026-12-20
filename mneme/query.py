@@ -99,7 +99,7 @@ def _snapshot(filters, refs=(), *, paths=None, with_digest=False):
                 payload["warnings"].append("backfill_snapshot_stale" if archived else "active_snapshot_unavailable")
             columns = {row[1] for row in db.execute("PRAGMA table_info(records)")}
             projection = ", ".join(name if name in columns else f"NULL AS {name}" for name in COLUMNS)
-            clauses = ["kind = 'summary'"] if archived else ["1"]
+            clauses = ["kind = 'summary'"] if archived else [store.visible(db)]
             params = []
             for name in TEXT_FIELDS:
                 if name in filters:
@@ -127,7 +127,7 @@ def _public_row(row, number):
     return item
 
 
-def _fill(payload, rows, budget, *, more=False, detail=False):
+def _fill(payload, rows, budget, *, more=False, detail=False, preview=False):
     items = payload["items"]
 
     def fits():
@@ -135,6 +135,8 @@ def _fill(payload, rows, budget, *, more=False, detail=False):
 
     for index, row in enumerate(rows):
         item = _public_row(row, payload["db_n"])
+        if preview:
+            item["content"] = item["content"][:80]
         truncated = payload["truncated"]
         if detail:
             content = item["content"]
@@ -180,7 +182,7 @@ def _build_index(db, archived):
         except sqlite3.OperationalError:
             index.close()
             return None
-        where = " WHERE kind = 'summary'" if archived else ""
+        where = " WHERE kind = 'summary'" if archived else f" WHERE {store.visible(db)}"
         rows = db.execute(f"SELECT id, content FROM records{where}")
         # SQLite tokenizers stop at NUL. Map it in both inputs and verify the literal text afterward.
         with index:
@@ -226,6 +228,10 @@ def close_search_index():
 
 def search(query=None, *, paths=None, **args) -> dict:
     """Find literal substrings in a published snapshot and return the newest matching metadata."""
+    return _search(query, paths, args)
+
+
+def _search(query, paths, args, *, preview=False):
     filters = _filters(args, "limit")
     limit = _integer(args, "limit", 10, 30)
     budget = _integer(args, "budget_tokens", 2000, 4000)
@@ -242,13 +248,16 @@ def search(query=None, *, paths=None, **args) -> dict:
         candidates = _search_candidates(db, key, archived, query)
         if db is None or (candidates is not None and not candidates):
             return _fill(payload, (), budget)
+        if preview:
+            where += " AND kind = 'record'"
+            projection = "id, created_at, content"
         if candidates is not None:
             db.create_function("search_candidate", 1, candidates.__contains__)
             where += " AND search_candidate(id)"
         db.create_function("search_content", 1, lambda text: query in redact_text(text, Counter()))
         rows = db.execute(f"SELECT {projection} FROM records WHERE {where} AND search_content(content) "
                           "ORDER BY created_at DESC, id DESC LIMIT ?", (*params, limit + 1)).fetchall()
-        return _fill(payload, rows[:limit], budget, more=len(rows) > limit)
+        return _fill(payload, rows[:limit], budget, more=len(rows) > limit, preview=preview)
 
 
 def timeline(*, paths=None, **args) -> dict:

@@ -21,11 +21,12 @@ if __name__ == "__main__":
 
         if not capture_disabled():
             with open(devnull, "w", encoding="utf-8") as sink, redirect_stdout(sink):
-                for command in (["import", "--all", "--incremental"], ["ingest", "--once"], ["compact", "--auto"]):
-                    main(command)
+                main(["import", "--all", "--incremental"])
+                main(["ingest", "--once"])
+                main(["compact", "--auto"])
     elif args[:1] == ["hook-worker"]:
-        from mneme.hooks import _run_hook
+        from mneme.hooks import hook_worker
 
-        sys.exit(_run_hook(args[1:], set_alarm=False))
+        sys.exit(hook_worker(args[1:]))
     else:
         sys.exit(main(args))

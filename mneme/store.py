@@ -26,7 +26,9 @@ SIGNALS = ("turn_origin", "prompt_source", "originator", "thread_source")
 AGENT_FIELDS = ("name", "prompt_id", "permission_mode", "agent_type", "model", "turn_id", "target", "mode", *SIGNALS)
 RECORD_METADATA = ("project", "via", "cwd", "agent", *AGENT_FIELDS[1:], "is_sidechain", "redacted", "tags", "intent",
                    "timestamp_source")
-SUMMARY_METADATA = ("work_style", "supersedes", "model", "prompt_version", "tags", "intent")
+SUMMARY_METADATA = ("work_style", "supersedes", "model", "prompt_version", "tags", "intent", "project")
+OTHER_PROJECT = "(기타)"  # D32: project가 없는 원본의 압축 단위
+SUPERSEDED = "compact_superseded"  # applied_events 표시: 경합에서 진 compact 이벤트(회차 수·자기 복구에서 뺀다)
 
 
 def limits() -> tuple[int, int]:
@@ -124,23 +126,68 @@ def open_work_db(number: int, *, root=None, local=None, init=None):
         if columns and "timestamp_source" not in columns:
             with db:
                 db.execute("ALTER TABLE records ADD COLUMN timestamp_source TEXT")
+        # D32: 한 회차가 프로젝트별 summary 여러 건을 만든다. 새 인덱스를 먼저 만들어 중간에 멈춰도
+        # 유일 제약이 비지 않게 하고, 둘 다 없는 상태도 여기서 복구한다.
+        with db:
+            db.execute("CREATE UNIQUE INDEX IF NOT EXISTS records_compact_project ON records(compact_no, project)")
+            db.execute("DROP INDEX IF EXISTS records_compact_no")
         yield db
+
+
+def event_digest(event: dict) -> str:
+    """정규화한 이벤트 JSON의 SHA-256. 경합 패자 표시는 이 값이 같은 재전송만 건너뛴다."""
+    return content_hash(json.dumps(event, sort_keys=True, separators=(",", ":"), ensure_ascii=False))
 
 
 def content_hash(content: str) -> str:
     return hashlib.sha256(content.encode("utf-8")).hexdigest()
 
 
-def input_digest(text) -> str | None:
-    """D29 provenance key: whitespace-collapsed SHA-256, only for text long enough to be an instruction."""
+def input_digest(text, *, min_chars=20) -> str | None:
+    """Whitespace-collapsed SHA-256 with D29's instruction length cutoff by default."""
     if not isinstance(text, str):
         return None
     normal = " ".join(text.split())
-    return hashlib.sha256(normal.encode("utf-8")).hexdigest() if len(normal) >= 20 else None
+    return hashlib.sha256(normal.encode("utf-8")).hexdigest() if len(normal) >= min_chars else None
 
 
 def _remember(db: sqlite3.Connection, event: dict) -> None:
     db.execute("INSERT INTO applied_events VALUES (?, ?)", (event["id"], json.dumps(event)))
+
+
+USER_FORGET = "user_forget"
+EXCLUSION_REASONS = ("external_import", "orchestrator_marker", "orchestrator_copy", USER_FORGET)
+
+
+def has_exclusions(db) -> bool:
+    return db.execute("PRAGMA table_info(exclusions)").fetchone() is not None
+
+
+def visible(db) -> str:
+    # Older snapshots have no exclusions. Migrate lazily on the first correction.
+    if has_exclusions(db):
+        return "id NOT IN (SELECT target_id FROM exclusions)"
+    return "1"
+
+
+def correction_order(event):
+    return event["created_at"], event["id"]
+
+
+def apply_correction(db, event):
+    db.execute("""CREATE TABLE IF NOT EXISTS exclusions (
+        target_id TEXT PRIMARY KEY REFERENCES records(id),
+        reason TEXT NOT NULL
+    ) WITHOUT ROWID""")
+    if not db.execute("SELECT 1 FROM records WHERE id=? AND kind='record'", (event["target_id"],)).fetchone():
+        raise ValueError("Missing correction target")
+    if event["action"] == "include":
+        db.execute("DELETE FROM exclusions WHERE target_id=?", (event["target_id"],))
+    else:
+        db.execute("""INSERT INTO exclusions VALUES (?, ?)
+                      ON CONFLICT(target_id) DO UPDATE SET reason=excluded.reason
+                      WHERE excluded.reason = ?""", (event["target_id"], event["reason"], USER_FORGET))
+    _remember(db, event)
 
 
 def _text_fields(meta: dict, fields: tuple[str, ...]) -> tuple:
@@ -201,8 +248,10 @@ def summary_metadata(meta: dict) -> tuple:
             or not all(isinstance(ident, str) and UUID7.fullmatch(ident) for ident in replaced)
             or len(replaced) != len(set(replaced))):
         raise ValueError("Invalid supersedes metadata")
-    work_style, model, prompt_version, intent = _text_fields(meta, ("work_style", "model", "prompt_version", "intent"))
-    return work_style, ",".join(replaced) or None, model, prompt_version, _tags(meta), intent
+    work_style, model, prompt_version, intent, project = _text_fields(
+        meta, ("work_style", "model", "prompt_version", "intent", "project"))
+    # project가 없는 옛 이벤트(D32 전, 전체 한 건)는 NULL로 재생한다.
+    return work_style, ",".join(replaced) or None, model, prompt_version, _tags(meta), intent, project
 
 
 def apply(db: sqlite3.Connection, event: dict, record: dict, *, check_writer=None) -> bool:
@@ -265,7 +314,18 @@ def apply_compact(db: sqlite3.Connection, event: dict, *, check_writer=None, omi
         ).fetchone()
         if found != len(targets):
             raise ValueError("Compact targets are missing or already compacted")
+        if "multi_session" in event and event["multi_session"] is not True:
+            raise ValueError("Invalid multi_session flag")
+        if event.get("multi_session"):
+            sessions.add(None)  # D32: 다른 세션의 내용(이전 summary·지침)을 담았다. 세션 전용 조회에서 뺀다.
         meta = summary_metadata(summary["meta_json"])
+        project = meta[SUMMARY_METADATA.index("project")]
+        # 같은 compact_no는 한 실행(같은 기기·epoch)의 서로 다른 프로젝트만 함께 둔다. 옛 단일 요약은 혼자다.
+        for device, epoch, other in db.execute(
+                "SELECT device_id, epoch, project FROM records WHERE kind='summary' AND compact_no=?",
+                (event["compact_no"],)):
+            if (device, epoch) != (event["device_id"], event["epoch"]) or other is None or project is None:
+                raise ValueError("Compact number already used by another run")
         db.execute(
             f"""INSERT INTO records
                (id, kind, created_at, ingested_at, source, actor, session_id, device_id,
@@ -280,7 +340,7 @@ def apply_compact(db: sqlite3.Connection, event: dict, *, check_writer=None, omi
         _remember(db, event)
         db.execute(
             """UPDATE db_meta SET epoch=max(epoch, ?), compact_count=(
-                   SELECT count(*) FROM applied_events
+                   SELECT count(DISTINCT json_extract(event_json, '$.compact_no')) FROM applied_events
                    WHERE json_extract(event_json, '$.event')='compact'
                      AND json_extract(event_json, '$.db_n')=?)""",
             (event["epoch"], event["db_n"]),

@@ -1,19 +1,20 @@
 """First-run discovery, consent and bulk history import."""
 import argparse
-import errno
 import json
 import os
 import sqlite3
+import subprocess
 import sys
 from contextlib import ExitStack
 
 from .adapters import ADAPTERS
 from .capture import capture_disabled
+from .cli import child_command
 from .envelope import utc_now
 from .home import local_dir
 from .importer import warn_unrecognized
 from .ingest import ingest_pending
-from .lock import wait_local_lock, write_json
+from .lock import local_lock_busy, wait_local_lock, write_json
 from .mcp_install import register
 
 HISTORY_NOTICE = ("mneme가 과거 기록을 자동으로 가져옵니다. "
@@ -116,8 +117,7 @@ def incremental_main(*, dry_run=False):
                 try:
                     stack.enter_context(wait_local_lock(local_dir() / "history-import.lock", timeout=0))
                 except OSError as error:
-                    contention = error.errno in (errno.EAGAIN, errno.EWOULDBLOCK)
-                    if not contention and not (os.name == "nt" and error.errno == errno.EACCES):
+                    if not local_lock_busy(error):
                         raise
                     print("{}")
                     return 0
@@ -204,13 +204,26 @@ def setup_main(argv):
         elif capture_disabled():
             print("MNEME_CAPTURE=off로 가져오기를 건너뜁니다.", file=stream)
         else:
-            result["imports"] = _import_all(detected, skipped)
-            result["ingest"] = ingest_pending()
-            status |= int(any(stats["errors"] for stats in result["imports"].values()))
-            if not args.json:
-                for name, stats in result["imports"].items():
-                    print(f"{name} 추가 {stats['accepted']}건, 중복 {stats['duplicate']}건, 오류 {stats['errors']}건")
-                print(f"적재 {result['ingest']['ingested']}건")
+            with ExitStack() as stack:
+                try:
+                    stack.enter_context(wait_local_lock(local_dir() / "history-import.lock", timeout=5))
+                except OSError as error:
+                    if not local_lock_busy(error):
+                        raise
+                    print("과거 기록 가져오기가 진행 중입니다. 끝난 뒤 다시 실행하세요.", file=stream)
+                else:
+                    result["imports"] = _import_all(detected, skipped)
+                    result["ingest"] = ingest_pending()
+            if result["ingest"] is not None:
+                if not result["ingest"].get("blocked") and os.environ.get("MNEME_COMPACT") != "off":
+                    subprocess.Popen(child_command("mneme.cli", "compact", "--auto"),
+                                     start_new_session=True, stdin=subprocess.DEVNULL,
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                status |= int(any(stats["errors"] for stats in result["imports"].values()))
+                if not args.json:
+                    for name, stats in result["imports"].items():
+                        print(f"{name} 추가 {stats['accepted']}건, 중복 {stats['duplicate']}건, 오류 {stats['errors']}건")
+                    print(f"적재 {result['ingest']['ingested']}건")
     except (OSError, ValueError, sqlite3.Error) as error:
         print(f"mneme setup: {type(error).__name__}", file=sys.stderr)
         status = 1

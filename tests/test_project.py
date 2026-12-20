@@ -13,6 +13,8 @@ def test_project_name_from_worktree_repo_child_and_home(tmp_path, monkeypatch):
     assert project_metadata(worktree) == {"cwd": worktree, "project": "simple-word"}
     assert project_name("~/cca/kms/app/web") == "kms"
     assert project_metadata(str(tmp_path)) == {"cwd": str(tmp_path)}
+    assert project_name("~/.worktrees/preview") is None
+    assert project_name("~/.claude/worktrees/preview") is None
     assert project_name("~/standalone/scratch") == "scratch"
 
 

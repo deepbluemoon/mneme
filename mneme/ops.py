@@ -32,15 +32,23 @@ def _read(path: Path):
 
 # ---- rebuild ----
 
-def _inbox_lines(root: Path):
+def _no_check() -> None:
+    pass
+
+
+def _inbox_lines(root: Path, *, contains: bytes = b"", check=_no_check):
     """inbox 전체의 해석된 줄. 깨진 줄은 ingest와 같은 규칙으로 걸러진다(D17)."""
     lines = []
+    checkpoint = _no_check if check is _no_check else lock.periodic_check(check)
     for path in sorted((root / "inbox").glob("*/*")):
         if (not ingest.DAY_FILE.fullmatch(path.name) or path.is_symlink() or path.parent.is_symlink()
                 or not path.is_file() or not ingest.DEVICE.fullmatch(path.parent.name)):
             continue
         relative = path.relative_to(root).as_posix()
         for number, raw in enumerate(path.read_bytes().split(b"\n")[:-1], 1):  # LF 없는 끝 조각은 제외
+            checkpoint()
+            if contains not in raw:
+                continue
             line = ingest.Line(relative, number, raw, path.parent.name)
             ingest._decode(line)
             if line.value is not None:
@@ -48,17 +56,35 @@ def _inbox_lines(root: Path):
     return lines
 
 
-def _no_check() -> None:
-    pass
+def _resolve_compacts(events: list[dict]) -> tuple[list[dict], list[dict]]:
+    """D12·D32: 재생 전에 compact 경합을 판정해 (승자, 패자)를 돌려준다. 높은 epoch, 같으면 작은 device_id가 이긴다.
+
+    이미 채택한 승자와만 비교한다(진 이벤트는 번호도 대상도 차지하지 않는다). 같은 compact_no는 한 실행
+    (같은 epoch·device)의 서로 다른 프로젝트만 함께 둔다. 대상이 겹치거나, 다른 실행이 같은 번호를 쓰거나,
+    project 없는 옛 요약이 다른 요약과 같은 번호를 쓰면 진다. 진 이벤트의 원본은 미압축으로 남는다.
+    """
+    kept, lost, taken = [], [], set()
+    for event in sorted(events, key=lambda e: (-e["epoch"], e["device_id"], e["compact_no"], e["created_at"], e["id"])):
+        project = event["summary"]["meta_json"].get("project")
+        same = [e for e in kept if e["compact_no"] == event["compact_no"]]
+        projects = [e["summary"]["meta_json"].get("project") for e in same]
+        if (any((e["epoch"], e["device_id"]) != (event["epoch"], event["device_id"]) for e in same)
+                or taken & set(event["compacted"])
+                or (same and (project is None or None in projects or project in projects))):
+            lost.append(event)
+            continue
+        kept.append(event)
+        taken.update(event["compacted"])
+    return sorted(kept, key=lambda e: (e["compact_no"], e["created_at"], e["id"])), lost
 
 
 def replay(root: Path, out: Path, check=_no_check) -> dict:
     """inbox만으로 작업 DB들을 다시 만든다. 요약은 다시 만들지 않고 compact 이벤트를 재생한다(03 §5 재구성).
 
-    check는 출력 배치 파일과 DB 사이마다 부른다(--apply에서 lease 하트비트 갱신·상실 감지).
+    check는 inbox 해석 중과 출력 배치 파일·DB 사이마다 부른다(--apply의 lease 갱신·상실 감지).
     """
     conflicts, events, records = [], {}, defaultdict(list)
-    for line in _inbox_lines(root):
+    for line in _inbox_lines(root, check=check):
         item = line.value
         if "event" not in item:
             records[item["id"]].append(line)
@@ -67,13 +93,21 @@ def replay(root: Path, out: Path, check=_no_check) -> dict:
         else:
             events[item["id"]] = item
     by_kind = defaultdict(list)
+    summaries = {}
     for event in events.values():
         by_kind[event["event"], event["db_n"]].append(event)
+        if event["event"] == "compact":
+            summary = event["summary"]
+            if summaries.setdefault(summary["id"], summary) != summary:
+                # 같은 summary.id에 다른 요약: 경합으로 한쪽을 버리면 기존 본문이 조용히 바뀐다. 적용을 막는다.
+                conflicts.append({"event": event["id"], "reason": "summary_id_conflict"})
     inits = by_kind[("init", 0)]
     if len({json.dumps(e, sort_keys=True) for e in inits}) != 1:
         raise ValueError("Missing or conflicting init event")
     out.mkdir(parents=True, exist_ok=True)
-    result = {"records": 0, "summaries": 0, "db_n": None, "conflicts": conflicts, "quarantined": 0}
+    # superseded: 판정을 마친 경합(진단만, 적용을 막지 않는다). conflicts: 풀지 못한 충돌(적용을 막는다).
+    result = {"records": 0, "summaries": 0, "db_n": None, "conflicts": conflicts, "superseded": [],
+              "quarantined": 0}
     batches, _ = outputs.read_batches(root, out, result, check_writer=check)
     start, number = inits[0], 0
     while start is not None:
@@ -102,16 +136,31 @@ def replay(root: Path, out: Path, check=_no_check) -> dict:
                     ingest._enrich(db, event["target_id"], original.value)
                 else:
                     conflicts.append({"event": event["id"], "reason": "enrichment_target_missing"})
+            with db:
+                for event in sorted(by_kind[("reclassify", number)], key=store.correction_order):
+                    if event["target_id"] in omitted:
+                        continue
+                    try:
+                        store.apply_correction(db, event)
+                    except ValueError:
+                        conflicts.append({"event": event["id"], "reason": "correction_target_missing"})
             outputs.restore(db, number, batches[number])
             moved = min(by_kind[("rollover", number)], key=lambda e: (e["created_at"], e["id"]), default=None)
             provenance.restore(db, number, root, out, stats=result, check_writer=check,
                                before=moved["created_at"] if moved else None)
-            for event in sorted(by_kind[("compact", number)], key=lambda e: (e["compact_no"], e["created_at"], e["id"])):
+            winners, losers = _resolve_compacts(by_kind[("compact", number)])
+            for event in winners:
                 try:
                     store.apply_compact(db, event, omitted=omitted)
                 except (ValueError, KeyError, TypeError, sqlite3.Error):
-                    # shortcut: 기기 간 compact 경합 판정(D12 v3.1)은 2단계. 로컬에서는 참조 불완전만 남긴다.
                     conflicts.append({"event": event["id"], "reason": "compact_unapplied"})
+            with db:
+                # 진 이벤트를 반영된 것으로 표시해 패자 기기의 자기 복구가 다시 시도하지 않게 한다(회차 수에는 빠진다).
+                for event in losers:
+                    db.execute("INSERT OR IGNORE INTO applied_events VALUES (?, ?)", (event["id"], json.dumps(
+                        {"event": store.SUPERSEDED, "id": event["id"], "db_n": number, "compact_no": event["compact_no"],
+                         "sha256": store.event_digest(event)})))
+                    result["superseded"].append({"event": event["id"], "reason": "compact_contention"})
             moves = sorted(by_kind[("rollover", number)], key=lambda e: (e["created_at"], e["id"]))
             if len(moves) > 1:
                 conflicts.append({"event": moves[1]["id"], "reason": "extra_rollover"})
@@ -133,6 +182,8 @@ def _dump(path: Path) -> tuple:
         )
         return (db.execute(f"SELECT {META} FROM db_meta").fetchall(),
                 db.execute(f"SELECT {ROW}, {metadata_columns} FROM records ORDER BY id").fetchall(),
+                db.execute("SELECT target_id, reason FROM exclusions ORDER BY target_id").fetchall()
+                if store.has_exclusions(db) else [],
                 db.execute("SELECT * FROM outputs ORDER BY session_id, root, path").fetchall(),
                 db.execute("SELECT * FROM dispatches ORDER BY session_id, content_sha256, created_at").fetchall())
 

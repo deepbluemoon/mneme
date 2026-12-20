@@ -10,15 +10,15 @@ def codex_home():
     return Path(os.getenv("CODEX_HOME") or Path.home() / ".codex").expanduser()
 
 
-def codex_db(path):
-    return closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True))
+def codex_db(path, *, timeout=5):
+    return closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True, timeout=timeout))
 
 
-def threads(root, session=None):
+def threads(root, session=None, *, timeout=5):
     path = root / "state_5.sqlite"
     if not path.is_file() or path.is_symlink():
         return {}
-    with codex_db(path) as db:
+    with codex_db(path, timeout=timeout) as db:
         db.row_factory = sqlite3.Row
         columns = {row["name"] for row in db.execute("PRAGMA table_info(threads)")}
         fields = [key for key in ("id", "source", "originator", "cwd", "model") if key in columns]

@@ -212,6 +212,10 @@ def _decode(line: Line) -> None:
                             or (item["event"] == "ingest" and not _integer(item.get("token_count")))
                             or (item["event"] == "enrich" and not _matches(UUID7, item.get("target_id")))):
                         raise ValueError("Invalid capture event")
+                case "reclassify":
+                    if (not _matches(UUID7, item.get("target_id")) or item.get("action") not in ("exclude", "include")
+                            or item.get("reason") not in store.EXCLUSION_REASONS):
+                        raise ValueError("Invalid correction event")
                 case "compact":
                     # Decode so an applied compact line is skipped, not held forever.
                     # shortcut: mneme compact replays its own unapplied events; ingest only skips.
@@ -223,7 +227,8 @@ def _decode(line: Line) -> None:
                             or not isinstance(summary["meta_json"], dict)
                             or not isinstance(targets, list) or not targets
                             or len(set(map(str, targets))) != len(targets)
-                            or not all(_matches(UUID7, ident) for ident in targets)):
+                            or not all(_matches(UUID7, ident) for ident in targets)
+                            or item.get("multi_session", True) is not True):
                         raise ValueError("Invalid compact event")
                     store.summary_metadata(summary["meta_json"])
                 case "rollover":
@@ -243,6 +248,7 @@ def _decode(line: Line) -> None:
 def _snapshot_inbox(root: Path, local: Path, state: dict, stats: Counter, check_writer):
     files = []
     invalid_folders = set()
+    checkpoint = lock.periodic_check(check_writer)
     for path in sorted((root / "inbox").glob("*/*")):
         if (not DAY_FILE.fullmatch(path.name) or path.is_symlink()
                 or path.parent.is_symlink() or not path.is_file()):
@@ -282,6 +288,7 @@ def _snapshot_inbox(root: Path, local: Path, state: dict, stats: Counter, check_
             else:
                 _decode(line)
             lines.append(line)
+            checkpoint()
         check_writer()
         files.append((relative, after, data, complete, count, lines))
     return files
@@ -334,8 +341,10 @@ def _pending_events(db, lines, number: int) -> dict:
             continue
         found = db.execute("SELECT event_json FROM applied_events WHERE id=?", (item["id"],)).fetchone()
         if found is not None:
-            if json.loads(found[0]) == item:
-                line.status = "skipped"
+            applied = json.loads(found[0])
+            if applied == item or (applied.get("event") == store.SUPERSEDED
+                                   and applied.get("sha256") == store.event_digest(item)):
+                line.status = "skipped"  # 반영했거나 경합에서 진 compact 이벤트의 같은 재전송
             else:
                 line.status = "quarantined"
                 line.reason = "id_conflict"

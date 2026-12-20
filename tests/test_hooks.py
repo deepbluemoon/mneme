@@ -1,19 +1,25 @@
 import io
 import json
 import os
+import runpy
 import shlex
 import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 import tomllib
-from contextlib import closing
+from contextlib import ExitStack, closing, contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 
-from mneme import hooks
+from mneme import hooks, inbox, lock
+from mneme.device import local_lock
+from mneme.envelope import make_envelope
 from mneme.ingest import ingest_once
 
 
@@ -32,8 +38,11 @@ def paths(tmp_path, monkeypatch):
 
 
 def run_hook(channel, event, payload):
-    return subprocess.run([sys.executable, "-m", "mneme.cli", "hook", channel, event],
-                          input=json.dumps(payload), capture_output=True, text=True, timeout=5)
+    argv = [channel, event]
+    stdout, stderr = io.StringIO(), io.StringIO()
+    with patch.object(sys, "stdin", io.StringIO(json.dumps(payload))), redirect_stdout(stdout), redirect_stderr(stderr):
+        status = hooks._run_hook(argv, set_alarm=False)
+    return subprocess.CompletedProcess(argv, status, stdout.getvalue(), stderr.getvalue())
 
 
 def test_codex_plugin_opt_out_never_starts_capture_or_maintenance(paths, monkeypatch):
@@ -51,6 +60,23 @@ def test_codex_plugin_opt_out_never_starts_capture_or_maintenance(paths, monkeyp
             result = subprocess.run([sys.executable, *args], input="{}", capture_output=True, text=True, timeout=5)
             assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
     assert all(not path.exists() for path in paths)
+
+
+def test_plugin_compacts_after_ingest_failure(paths, monkeypatch):
+    from mneme import cli
+
+    calls = []
+
+    def fake_main(args):
+        calls.append(args)
+        return int(args[0] == "ingest")
+
+    plugin = Path(__file__).resolve().parents[1] / "mneme_plugin.py"
+    monkeypatch.setattr(cli, "main", fake_main)
+    monkeypatch.setattr(sys, "argv", [str(plugin), "maintenance"])
+    monkeypatch.setattr(sys, "path", sys.path.copy())
+    runpy.run_path(str(plugin), run_name="__main__")
+    assert calls == [["import", "--all", "--incremental"], ["ingest", "--once"], ["compact", "--auto"]]
 
 
 @pytest.mark.parametrize("shell", ["sh", "powershell"])
@@ -100,11 +126,24 @@ def test_user_prompt(paths, channel, prefix):
     ("claude-code", '<agent-message from="reviewer">Done</agent-message>', {}),
     ("codex", "<environment_context>Context</environment_context>", {}),
     ("codex", "\n# AGENTS.md\nRules", {}),
+    ("codex", "# Overview\n\nGenerate 0 to 3 hyperpersonalized examples", {}),
+    ("codex", "You are an expert at upholding safety and compliance standards for Codex ambient suggestions. Fake.",
+     {"originator": "Codex Desktop", "source": "vscode"}),
+    ("claude-code", "This session is being continued from a previous conversation. Fake.", {"turnOrigin": "human"}),
+    ("codex", " This session is being continued from a previous conversation. Fake.", {}),
 ])
 def test_user_prompt_drops_injected_messages(paths, channel, prompt, fields):
     result = run_hook(channel, "user-prompt-submit", {"session_id": "test", "prompt": prompt, **fields})
     assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
     assert not list(paths[0].rglob("*.jsonl"))
+
+
+@pytest.mark.parametrize("channel", ["claude-code", "codex"])
+def test_user_prompt_mentioning_injected_text_mid_prompt_is_kept(paths, channel):
+    prompt = "why does 'This session is being continued from a previous conversation' or <system-reminder> leak?"
+    result = run_hook(channel, "user-prompt-submit", {"session_id": "test", "prompt": prompt})
+    assert result.returncode == 0
+    assert json.loads(next(paths[0].rglob("*.jsonl")).read_text())["content"] == prompt
 
 
 @pytest.mark.parametrize("fields", [{}, {"cwd": ""}])
@@ -170,7 +209,9 @@ def test_hook_starts_ingest_after_inbox_append(paths, monkeypatch, channel, even
     if enabled:
         monkeypatch.delenv("MNEME_LIVE_INGEST")
     calls = []
-    monkeypatch.setattr(hooks, "record", lambda envelope: status)
+    if status == "skipped":
+        monkeypatch.setenv("MNEME_EXCLUDED_SESSIONS", f"{hooks.CHANNELS[channel]}test")
+    monkeypatch.setattr(inbox, "flush", lambda *_, **__: status)
     monkeypatch.setattr(hooks.subprocess, "Popen", lambda *args, **kwargs: calls.append((args, kwargs)))
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"session_id": "test", **payload})))
 
@@ -200,9 +241,20 @@ def test_opt_out_is_silent_and_session_start_shows_notice_once(paths, monkeypatc
     assert config["via"] == "install" and "history_notice" not in config
 
 
-def test_received_orchestrator_marker_is_not_recorded(paths):
+@pytest.mark.parametrize("channel", ["claude-code", "codex"])
+@pytest.mark.parametrize("source", ["compact", "startup", "clear", "resume", None])
+def test_session_start_omits_full_core_hint_after_compact(paths, channel, source):
+    run_hook(channel, "session-start", {"session_id": "test"})  # consume the one-time history notice
+    payload = {"session_id": "test"} if source is None else {"session_id": "test", "source": source}
+    result = run_hook(channel, "session-start", payload)
+    hint = "" if source == "compact" else "전체 Core: mneme context --profile cloud\n"
+    assert (result.returncode, result.stdout, result.stderr) == (0, hint, "")
+
+
+@pytest.mark.parametrize("separator", [" ", "\n", "\r\n"])
+def test_received_orchestrator_marker_is_not_recorded(paths, separator):
     result = run_hook("codex", "user-prompt-submit", {
-        "session_id": "test", "prompt": "[mneme:orchestrator 019b76da-a800-7001-8000-000000000001]\nReview design"
+        "session_id": "test", "prompt": "[mneme:orchestrator 019b76da-a800-7001-8000-000000000001]" + separator + "Review design"
     })
     assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
     assert all(not path.exists() for path in paths)
@@ -234,20 +286,74 @@ def test_history_notice_survives_legacy_core_error(paths, channel):
 def test_hook_handles_exception_without_output(paths, monkeypatch, capsys):
     def fail(_):
         raise RuntimeError("raw private input")
-    monkeypatch.setattr(hooks, "record", fail)
+    monkeypatch.setattr(hooks, "prepare_record", fail)
     monkeypatch.setattr(sys, "stdin", io.StringIO('{"session_id":"test","prompt":"hello"}'))
     assert hooks._run_hook(["codex", "user-prompt-submit"], set_alarm=False) == 0
     assert capsys.readouterr() == ("", "")
+    info = json.loads((paths[1] / "logs" / "hook.log").read_text())
+    assert info == {"id": None, "event": "user-prompt-submit", "code": "hook_failed"}
 
 
-@pytest.mark.skipif(os.name == "nt", reason="POSIX hook alarm")
-def test_hook_deadline_interrupts_slow_capture(paths, monkeypatch, capsys):
-    monkeypatch.setattr(hooks, "record", lambda _: time.sleep(5))
-    monkeypatch.setattr(sys, "stdin", io.StringIO('{"session_id":"test","prompt":"hello"}'))
-    start = time.monotonic()
-    assert hooks.hook_main(["codex", "user-prompt-submit"]) == 0
-    assert time.monotonic() - start < 3
-    assert capsys.readouterr() == ("", "")
+def test_busy_inbox_keeps_hook_in_queue_until_next_capture(paths):
+    home, local = paths
+    argv = [sys.executable, "-m", "mneme.cli", "hook", "claude-code", "user-prompt-submit"]
+    # The child exits before the lock is released, regardless of scheduling.
+    with local_lock(local / "inbox.lock"):
+        result = subprocess.run(argv, input='{"session_id":"test","prompt":"first"}',
+                                capture_output=True, text=True, timeout=10)
+        assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
+        queued, = (local / "queue").glob("*.json")
+        saved = json.loads(queued.read_bytes())
+        assert saved["content"] == "first"
+        assert not list(home.rglob("*.jsonl"))
+
+    assert run_hook("claude-code", "user-prompt-submit", {"session_id": "test", "prompt": "next"}).returncode == 0
+    assert not list((local / "queue").glob("*.json"))
+    output, = home.rglob("*.jsonl")
+    first, second = map(json.loads, output.read_bytes().splitlines())
+    assert first == saved
+    assert second["content"] == "next"
+
+
+def test_hook_retries_inbox_lock_before_leaving_record_queued(paths, monkeypatch):
+    home, local = paths
+    with ExitStack() as held:
+        held.enter_context(local_lock(local / "inbox.lock"))
+        monkeypatch.setattr(lock, "time", SimpleNamespace(monotonic=lambda: 0, sleep=lambda _: held.close()))
+        assert run_hook("claude-code", "user-prompt-submit", {"session_id": "test", "prompt": "hello"}).returncode == 0
+
+    assert not list((local / "queue").glob("*.json"))
+    output, = home.rglob("*.jsonl")
+    assert json.loads(output.read_bytes())["content"] == "hello"
+
+
+def test_drain_worker_validates_id_retries_queue_and_removes_stale_temp(paths):
+    home, local = paths
+    envelope = make_envelope("fake prompt", source="cli", actor="user", session="test")
+    pending = inbox.enqueue(envelope)
+    with tempfile.NamedTemporaryFile(dir=pending.parent, delete=False) as file:
+        stale = Path(file.name)
+        file.write(b"interrupted write")
+    old = time.time() - 7200
+    os.utime(stale, (old, old))
+    fresh = pending.parent / "tmpfresh"
+    fresh.write_bytes(b"in-progress write")
+    argv = [sys.executable, "-m", "mneme.hooks", "drain"]
+
+    invalid = pending.stem[:14] + "4" + pending.stem[15:]
+    assert subprocess.run([*argv, invalid], timeout=10).returncode == 1
+    assert pending.exists() and stale.exists()
+    assert not list(home.rglob("*.jsonl"))
+
+    with local_lock(local / "inbox.lock"):
+        assert subprocess.run([*argv, pending.stem], timeout=10).returncode == 3
+        assert pending.exists()
+
+    assert subprocess.run([*argv, pending.stem], timeout=10).returncode == 0
+    assert not pending.exists() and not stale.exists()
+    assert fresh.read_bytes() == b"in-progress write"
+    output, = home.rglob("*.jsonl")
+    assert json.loads(output.read_bytes()) == envelope
 
 
 def test_mcp_install_dry_run_prints_parseable_snippets_without_writing(paths, monkeypatch, capsys):
@@ -299,32 +405,87 @@ def test_install_only_prints_config(paths, capsys, channel):
     assert all(not path.exists() for path in paths)
 
 
-@pytest.mark.skipif(os.name == "nt", reason="POSIX hook alarm")
-def test_hook_deadline_during_append_keeps_durable_queue(paths, monkeypatch, capsys):
+@pytest.mark.parametrize("worker", [False, True])
+def test_hook_drain_deadline_starts_after_queue_save(paths, monkeypatch, capsys, worker):
     home, local = paths
-    from mneme import inbox
-    from mneme.envelope import make_envelope
+    atomic_write = inbox.atomic_write
+    alarms = []
+
+    def slow_queue(path, line):
+        if (alarms[-1] if alarms else 0) != 0:
+            hooks._timed_out()
+        atomic_write(path, line)
 
     def slow_append(_, line):
         queued, = (local / "queue").glob("*.json")
         assert queued.read_bytes() == line
-        time.sleep(5)
+        assert alarms == [3, 0, 1]
+        hooks._timed_out()
+
+    def slow_worker(command, *, timeout, **_):
+        if command[-3] == "prepare":
+            assert timeout == 3
+            with redirect_stdout(io.StringIO()) as stdout:
+                assert hooks.hook_worker(command[-3:]) == 0
+            return subprocess.CompletedProcess(command, 0, stdout.getvalue().encode())
+        queued, = (local / "queue").glob("*.json")
+        assert command[-2:] == ["drain", queued.stem]
+        assert timeout == 1
+        raise subprocess.TimeoutExpired(command, timeout)
 
     with monkeypatch.context() as patch:
+        patch.setattr(inbox, "atomic_write", slow_queue)
         patch.setattr(inbox, "_append", slow_append)
+        patch.setattr(hooks.signal, "signal", lambda *_: None)
+        patch.setattr(hooks.signal, "setitimer", lambda _, seconds: alarms.append(seconds), raising=False)
+        patch.setattr(hooks.signal, "SIGALRM", 14, raising=False)
+        patch.setattr(hooks.signal, "ITIMER_REAL", 0, raising=False)
+        if worker:
+            patch.setattr(hooks.subprocess, "run", slow_worker)
         patch.setattr(sys, "stdin", io.StringIO('{"session_id":"test","prompt":"private prompt"}'))
-        start = time.monotonic()
-        assert hooks.hook_main(["codex", "user-prompt-submit"]) == 0
-        assert time.monotonic() - start < 2
+        assert hooks._run_hook(["codex", "user-prompt-submit"], set_alarm=not worker, use_workers=worker) == 0
+    assert alarms == ([] if worker else [3, 0, 1, 0])
     assert capsys.readouterr() == ("", "")
     queued, = (local / "queue").glob("*.json")
     info = json.loads((local / "logs" / "hook.log").read_text())
     assert info == {"id": queued.stem, "event": "user-prompt-submit", "code": "deadline"}
     assert not list(home.rglob("*.jsonl"))
-    assert inbox.append(make_envelope("next", session="test")) == "accepted"
+    assert run_hook("codex", "user-prompt-submit", {"session_id": "test", "prompt": "next"}).returncode == 0
     assert not queued.exists()
     contents = [json.loads(line)["content"] for line in next(home.rglob("*.jsonl")).read_bytes().splitlines()]
     assert contents == ["private prompt", "next"]
+
+
+@pytest.mark.parametrize("stage", ["_adapt", "prepare_record", "worker"])
+def test_hook_preparation_deadline_is_logged(paths, monkeypatch, capsys, stage):
+    @contextmanager
+    def alarm(seconds):
+        assert seconds == 3
+        yield
+
+    def slow_preparation(*_):
+        hooks._timed_out()
+
+    def slow_worker(command, *, timeout, **_):
+        assert command[-3:] == ["prepare", "claude-code", "user-prompt-submit"]
+        assert timeout == 3
+        raise subprocess.TimeoutExpired(command, timeout)
+
+    worker = stage == "worker"
+    if worker:
+        monkeypatch.setattr(hooks.subprocess, "run", slow_worker)
+    else:
+        monkeypatch.setattr(hooks, stage, slow_preparation)
+        monkeypatch.setattr(hooks, "_alarm", alarm)
+    monkeypatch.setattr(sys, "stdin", io.StringIO('{"session_id":"test","prompt":"private prompt"}'))
+
+    assert hooks._run_hook(["claude-code", "user-prompt-submit"], set_alarm=not worker, use_workers=worker) == 0
+    assert capsys.readouterr() == ("", "")
+    home, local = paths
+    assert not (local / "queue").exists()
+    assert not home.exists()
+    info = json.loads((local / "logs" / "hook.log").read_text())
+    assert info == {"id": None, "event": "user-prompt-submit", "code": "deadline"}
 
 
 def test_session_start_uses_three_second_deadline(paths, monkeypatch, capsys):

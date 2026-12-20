@@ -17,7 +17,7 @@
 | `search` | `query`(공백뿐인 값 제외 1~256자), [공통 필터], [`limit`], [`budget_tokens`] | 본문에 질의 문자열이 있는 항목의 메타데이터를 최신순으로 반환 | 기본 10건, 최대 30건. 기본 2,000, 최대 4,000토큰 |
 | `timeline` | [`anchor`], [`before`, `after`], [공통 필터], [`limit`], [`budget_tokens`] | 기준 항목을 포함한 전후 메타데이터 또는 세션·날짜별 최근 항목을 시간순으로 반환 | 기준 앞뒤 각각 기본 5건, 최대 15건. 기준 없이 기본 15건, 최대 31건. 기본 2,000, 최대 4,000토큰 |
 | `get_records` | `ids`(서로 다른 참조 배열), [공통 필터], [`budget_tokens`] | 요청 순서로 메타데이터에 `content`, `truncated`를 더함 | 1~10건, 본문당 최대 4,096자. 기본 3,000, 최대 8,000토큰 |
-| `context` | [`profile`], [`budget_tokens`], [`session_id`] | 기존 `mneme context --format json`의 전체 Core 한 블록 | 1회 1블록. cloud 기본 16,000, local 3,000토큰. 내부 건수는 loader가 예산 안에서 결정 |
+| `context` | [`profile`], [`budget_tokens`], [`session_id`] | 기존 `mneme context --format json`의 전체 Core 한 블록 | 1회 1블록. cloud 기본 6,000(16,000까지 지정 가능), local 3,000토큰. 내부 건수는 loader가 예산 안에서 결정 |
 | `record` | 04 §1의 원본 봉투 한 개 | `{id,status}`에서 status는 `accepted`, `queued`, `skipped` 중 하나 | 호출당 1건, 응답 최대 128토큰. 입력은 토큰 대신 §4의 바이트 한도 적용 |
 
 ### 상세 조회 세 도구
@@ -31,9 +31,9 @@
 
 ### Core
 
-`mneme/loader.py`의 JSON 선택·렌더링 경로를 CLI와 공유한다. `session_id`는 CLI의 `--session`에 대응한다. 기본 프로필은 cloud다. 호출자는 미등록 모델이면 컨텍스트의 5%를 내림해 최대 16,000으로 제한한 `budget_tokens`를 보낸다. 명시 예산은 프로필 한도를 낮출 수만 있다(D20).
+`mneme/loader.py`의 JSON 선택·렌더링 경로를 CLI와 공유한다. `session_id`는 CLI의 `--session`에 대응한다. 기본 프로필은 cloud다. 호출자는 미등록 모델이면 컨텍스트의 5%를 내림해 최대 16,000으로 제한한 `budget_tokens`를 보낸다. 명시 예산은 local 프로필 한도는 낮출 수만 있고, cloud는 16,000까지 올릴 수 있다(D20, D33④).
 
-결과는 `db_n,snapshot_at,backfill,used_tokens,work_style,summaries,records,stale,warnings`다. D9에 따라 자체 요약 전에는 직전 DB의 최신 유효 요약과 작업 방식 지침을 보완하고 최근 미압축 원본 칸이 부족하면 직전 DB 하나에서만 보충한다. 첫 Compact 전에는 최근 원본만 쓴다. 이 보완으로 상세 조회에서 보관 원문을 열 권한이 생기지 않는다.
+결과는 `db_n,snapshot_at,backfill,used_tokens,work_style,summaries,records,stale,warnings`다. D9에 따라 자체 요약 전에는 직전 DB의 최신 유효 요약과 작업 방식 지침을 보완하고 최근 미압축 원본 칸이 부족하면 직전 DB 하나에서만 보충한다. 첫 Compact 전에는 최근 원본만 쓴다(첫 Compact는 D33①에 따라 과거 기록 가져오기 직후 돌 수 있다). 이 보완으로 상세 조회에서 보관 원문을 열 권한이 생기지 않는다.
 
 ## 3. 스냅샷과 검색 색인
 

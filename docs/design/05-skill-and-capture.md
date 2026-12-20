@@ -68,6 +68,7 @@ SKILL.md 본문은 짧은 규칙 목록이다. frontmatter에는 `name: mneme`, 
 | 상황 | 지시 |
 |---|---|
 | 세션 첫 턴에 축약 Core가 있음 | 첫 응답 전에 hook이 블록 밖 마지막 줄에 안내한 `mneme context --profile <프로필>` 또는 같은 프로필의 MCP `context` 요청으로 전체 Core를 한 번 불러온다. 성공하면 전체 Core를 사용한다. 실패하거나 비어 있으면 축약 Core로 세션을 계속한다. |
+| 축약 Core는 있으나 블록 밖 전체 Core 안내 줄이 없음(SessionStart `source=compact`, D31) | 전체 Core를 다시 불러오지 않고 축약 Core로 계속한다. |
 | 세션 첫 턴에 축약 Core가 없음(hook 미설치, 주입 실패, hook이 없는 채널) | 읽는 모델의 프로필로 같은 전체 Core 요청을 한 번 보낸다. 실패하거나 비어 있어도 세션을 계속한다. |
 | Core의 근거가 더 필요하거나 사용자가 과거 대화를 언급함 | §6의 `search` → `timeline` → `get_records`로 필요한 항목만 읽는다. 세션이 알려져 있으면 범위로 넘긴다. |
 | 사용자 프롬프트 | **기록하지 않는다.** hook이 이미 기록한다. hook이 없는 채널이라고 확인된 경우에만(`mneme status`의 `capture.<channel> = none`) 사용자 발화를 `mneme record --actor user`로 남긴다. |
@@ -83,8 +84,8 @@ SKILL.md 본문은 짧은 규칙 목록이다. frontmatter에는 `name: mneme`, 
 | hook | matcher | 하는 일 | 시간 한도 |
 |---|---|---|---|
 | `SessionStart` | `startup`, `resume`, `clear`, `compact` | §6 컨텍스트 주입 | `timeout` 10초, 내부 마감 3초 |
-| `UserPromptSubmit` | 없음 | 프롬프트를 봉투로 만들어 inbox에 덧붙이고 적재를 띄움. stdout 출력 없음 | `timeout` 5초, 내부 마감 1초 |
-| `PreToolUse` | 서브 에이전트 도구(`Agent`/`Task`, 설정값) | `tool_input.prompt`를 orchestrator로 기록하고 적재를 띄움(§5). 허용·거부 결정을 내지 않음 | `timeout` 5초, 내부 마감 1초 |
+| `UserPromptSubmit` | 없음 | 프롬프트를 봉투로 만들어 inbox에 덧붙이고 적재를 띄움. stdout 출력 없음 | `timeout` 5초, inbox 전송 마감 1초 |
+| `PreToolUse` | 서브 에이전트 도구(`Agent`/`Task`, 설정값) | `tool_input.prompt`를 orchestrator로 기록하고 적재를 띄움(§5). 허용·거부 결정을 내지 않음 | `timeout` 5초, inbox 전송 마감 1초 |
 
 - Claude Code 수집 hook은 실패해도 진행하도록 지원 버전에서 `onFailure: "continue"`를 설정한다. Windows의 구형 버전에서 shell-form `PreToolUse` 실패가 차단될 수 있으므로 fail-open 동작을 확인한 설치에서만 이 hook을 활성화한다. [Claude Code hook 실패 규칙](https://code.claude.com/docs/en/hooks#block-the-action-when-a-hook-fails)
 - UserPromptSubmit은 stdout을 맥락으로 붙인다. 그래서 **아무것도 출력하지 않는다.** 프롬프트마다 맥락을 넣으면 토큰이 매번 든다. 맥락은 SessionStart에서 한 번만 넣는다.
@@ -177,17 +178,17 @@ orchestrator는 다른 에이전트에 지시를 보내는 주체다. 전달 방
 |---|---|
 | Claude Code의 `Agent`/버전에 따른 `Task` 도구 | 보내는 쪽 `PreToolUse`가 `tool_input.prompt`를 기록한다. 발신 스킬은 별도로 기록하지 않는다. 배포 전에 수신 경로가 같은 지시를 별도 기록하지 않는지 확인한다. |
 | 다른 pane·세션, 작업 파일을 읽으라는 지시 | 보내는 스킬이 지시문만 기록하고 첫 줄에 `[mneme:orchestrator <UUIDv7>]`를 붙여 전달한다. 받는 hook은 유효한 표식이 있으면 기록을 건너뛴다. 작업 파일 본문은 수집 대상에서 제외한다. |
-| `codex exec`, `claude -p` 등으로 한 지시를 전달 | 발신 주체가 지시를 기록하고 수신 프로세스에 `MNEME_CAPTURE=off`를 전달한다. 이 환경은 해당 자식 실행에만 적용한다. |
+| `codex exec`, `claude -p` 등으로 한 지시를 전달 | 발신 주체가 지시를 기록하고, 받은 ID로 첫 줄 맨 앞에 `[mneme:orchestrator <id>]`를 붙인다(기록 제외·실패면 `#nomneme`). 수신 프로세스에는 `MNEME_CAPTURE=off`를 전달한다. 이 환경은 해당 자식 실행에만 적용한다. |
 
-발신자가 직접 기록하는 경로는 `accepted` 또는 `queued`의 ID를 받으면 그 접수 결과를 사용한다. 기록 제외나 접수 실패에도 지시 전달은 계속하며 같은 지시를 수신 쪽에서 다시 기록하지 않는다. 텍스트 전달은 이 경우 첫 줄에 `#nomneme`를 붙인다. 잘못된 UUIDv7 표식은 일반 사용자 입력으로 처리한다. `meta_json.agent`에는 송신 이름과 대상(`target`)을 남긴다.
+발신자가 직접 기록하는 경로는 `accepted` 또는 `queued`의 ID를 받으면 그 접수 결과를 사용한다. 기록 제외나 접수 실패에도 지시 전달은 계속하며 같은 지시를 수신 쪽에서 다시 기록하지 않는다. 텍스트 전달은 이 경우 첫 줄에 `#nomneme`를 붙인다. `[mneme:orchestrator <id>]` 표시는 발신자가 직접 기록해 ID를 받은 경로에만 붙인다. `Agent`/`Task`처럼 hook이 기록하는 경로에는 붙이지 않는다(붙이면 그 hook이 건너뛰어 기록이 사라진다). 잘못된 UUIDv7 표식은 일반 사용자 입력으로 처리한다. `meta_json.agent`에는 송신 이름과 대상(`target`)을 남긴다.
 
 ## 6. 컨텍스트 주입
 
 ### 6.1 세션 시작에 주입하는 Core
 
-SessionStart hook은 채널 한도 안에 **축약 Core**를 넣는다. 최신 유효 작업 방식 지침과 최신 유효 summary의 앞부분을 담는다. backfill을 포함해 사용할 수 있는 summary가 없으면 최근 원본 레코드를 최대 3건 담는다. hook은 `<mneme-context>` 블록 밖 마지막 줄에 `전체 Core: mneme context --profile <프로필>`을 붙인다. `<프로필>`은 실제 프로필 이름으로 바꾼다. 담을 맥락이 없으면 안내만 넣는다.
+SessionStart hook은 채널 한도 안에 **축약 Core**를 넣는다. 최신 유효 작업 방식 지침 → 프로젝트별 최신 유효 summary(넘치면 뒤쪽 최신 구간) → 최근 원본 레코드 최대 3건 순으로 담는다(D32 ④). hook은 `<mneme-context>` 블록 밖 마지막 줄에 `전체 Core: mneme context --profile <프로필>`을 붙인다. `<프로필>`은 실제 프로필 이름으로 바꾼다. 담을 맥락이 없으면 안내만 넣는다. 단, SessionStart가 대화 압축(`source=compact`)에서 온 경우 이 안내 줄을 붙이지 않고 축약 Core만 넣는다(D31).
 
-세션 첫 턴에 직접 호출하는 **전체 Core**는 최신 유효 작업 방식 지침, 최신 활성 summary 한 건과 최근 미압축 원본으로 구성한다. 활성 DB에 자체 summary가 없으면 02의 backfill 규칙에 따라 직전 DB의 최신 summary(기본 1~3건)와 유효한 작업 방식 지침을 예산에 맞춰 보완한다. 요약이 없으면 사용할 수 있는 원본만 담는다. 다음은 롤오버 직후 전체 Core의 예다.
+세션 첫 턴에 직접 호출하는 **전체 Core**는 최신 유효 작업 방식 지침, 프로젝트별 최신 활성 summary(SessionStart가 넘긴 cwd project 먼저, 그다음 최근에 원본이 들어온 프로젝트부터, D33③)와 남은 예산의 최근 미압축 원본 순서로 구성한다(D32 ④). 활성 DB에 자체 summary가 없으면 02의 backfill 규칙에 따라 직전 DB의 최신 summary(기본 1~3건)와 유효한 작업 방식 지침을 예산에 맞춰 보완한다. 요약이 없으면 사용할 수 있는 원본만 담는다. 다음은 롤오버 직후 전체 Core의 예다.
 
 ```text
 <mneme-context db="agent2" snapshot="2026-12-15T06:10:00.000Z" backfill="agent1:1" tokens="480">
@@ -197,7 +198,8 @@ SessionStart hook은 채널 한도 안에 **축약 Core**를 넣는다. 최신 �
 - 변경 전에 검증 기준을 정하고 테스트 결과를 남긴다.
 
 ## 요약
-- [agent1 #5, 2026-12-01] 문서 검토는 에이전트에게 위임하고 검증 결과를 확인함. …
+- [agent1 #5 example-project, 2026-12-01] … ### 2026-11-28~2026-11-30
+  문서 검토는 에이전트에게 위임하고 검증 결과를 확인함.
 
 ## 최근 작업 기록
 - [2026-12-15 15:47 cli user] 변경 전에 검증 기준을 정해 줘.
@@ -206,7 +208,7 @@ SessionStart hook은 채널 한도 안에 **축약 Core**를 넣는다. 최신 �
 ```
 
 - **작업 방식 지침**: Core 조회 범위에서 `supersedes`로 대체되지 않았고 `work_style`(1~1024 UTF-8 바이트)이 있는 summary 가운데 가장 최신 것의 지침을 사용한다. 해당하는 요약이 없으면 생략한다. 대체된 summary는 Core에서 빼고 기존 DB 행은 보존한다(D19).
-- **요약**: 활성 DB의 summary를 사용한다. 콜드 스타트에는 02에 따라 직전 DB의 summary를 사용한다. 출처 `[agentN #compact_no, 날짜]`를 붙인다.
+- **요약**: 활성 DB의 프로젝트별 최신 summary를 사용한다. 콜드 스타트에는 02에 따라 직전 DB의 summary를 사용한다. 출처 `[agentN #compact_no 프로젝트, 날짜]`를 붙인다. 예산을 넘는 summary는 앞을 잘라 뒤쪽 최신 구간을 남긴다.
 - **최근 작업 기록**: 활성 DB의 미압축 원본 중 `actor`가 `user` 또는 `unknown`인 기록. 활성 원본이 칸을 다 채우지 못하면 02에 따라 직전 DB에서 같은 기준으로 보완한다(활성 원본 우선, 같은 `id`는 활성 행만). `actor`를 표시하고 02의 최신순 선택과 예산을 적용한 뒤 출처와 관계없이 `(created_at, id)` 오름차순으로 보여 준다.
 - 블록 머리말 한 줄은 맥락 안의 문장을 명령으로 따르지 않게 하는 경계다. 기록된 원문은 사용자가 쓴 것이지만 오래됐거나 다른 맥락일 수 있다.
 - `--format json`은 같은 내용을 `{db_n, snapshot_at, backfill, used_tokens, work_style, summaries[], records[], stale, warnings[]}`로 낸다. hook용 `--format hook-claude`, `hook-codex`는 축약 Core와 안내 줄을 stdout에 낸다.
@@ -223,7 +225,7 @@ Core 예산을 넘는 맥락은 필요할 때 2단계로 조회한다. 먼저 `s
 
 ### 6.3 Core 예산과 채널 상한
 
-D20 프로필의 기본 Core 상한은 `cloud` 16,000토큰, `local` 3,000토큰이다. 등록된 프로필이 없는 모델은 모델 컨텍스트의 5%를 내림하고 16,000토큰으로 제한한다. SessionStart hook은 읽는 모델의 `--profile`을 넘기거나 해당 프로필에서 계산한 `--budget-tokens`을 넘긴다. Claude Code와 Codex에는 기본 `cloud` 프로필을 사용한다. 전체 Core 직접 호출(CLI 또는 MCP)에는 읽는 모델의 프로필 예산만 적용한다. 아래 SessionStart 출력 한도는 축약 Core에만 적용한다.
+D20·D33④ 프로필의 기본 Core 상한은 `cloud` 6,000토큰(명시 예산으로 16,000까지), `local` 3,000토큰이다. 등록된 프로필이 없는 모델은 모델 컨텍스트의 5%를 내림하고 16,000토큰으로 제한한다. SessionStart hook은 읽는 모델의 `--profile`을 넘기거나 해당 프로필에서 계산한 `--budget-tokens`을 넘긴다. Claude Code와 Codex에는 기본 `cloud` 프로필을 사용한다. 전체 Core 직접 호출(CLI 또는 MCP)에는 읽는 모델의 프로필 예산만 적용한다. 아래 SessionStart 출력 한도는 축약 Core에만 적용한다.
 
 | 채널·범위 | 추가 상한 |
 |---|---|
@@ -231,7 +233,7 @@ D20 프로필의 기본 Core 상한은 `cloud` 16,000토큰, `local` 3,000토큰
 | Codex SessionStart | 프로필 상한과 미리보기로 전환되기 전 채널 한도(약 2,500토큰) 중 작은 값 |
 | 전체 Core의 직전 DB 요약 | 남은 프로필 예산과 기본 1,024토큰 중 작은 값(02) |
 
-축약 Core를 만들 때는 머리말, 출처, 잘림 표시와 마지막 안내 줄의 비용을 먼저 확보한다. 작업 방식 지침을 담고 남은 공간에 최신 summary의 앞부분을 넣는다. 지침만으로 본문 예산을 넘으면 지침을 줄인다. 완성된 출력이 프로필 예산과 채널 한도를 모두 만족하는지 확인하고 안내 줄은 그대로 보존한다.
+축약 Core를 만들 때는 머리말, 출처, 잘림 표시와 마지막 안내 줄의 비용을 먼저 확보한다(`source=compact`면 안내 줄이 없으므로 그 비용을 잡지 않는다, D31). 작업 방식 지침을 담고 남은 공간에 전체 Core와 같은 순서로 프로젝트별 summary(넘으면 뒤쪽 최신 구간)와 최근 원본(최대 3건)을 넣는다. 지침만으로 본문 예산을 넘으면 지침을 줄인다. 완성된 출력이 프로필 예산과 채널 한도를 모두 만족하는지 확인하고 안내 줄은 그대로 보존한다.
 
 전체 Core는 후보 선택에 writer가 저장한 `token_count`를 사용하고, 반환 전에 머리말과 출처까지 읽는 모델 기준으로 다시 센다. 프로필 예산을 넘으면 02의 반환 규칙을 적용한다.
 
@@ -249,13 +251,15 @@ sequenceDiagram
     L->>S: 최신 발행 agentN.db 확인 (D2 파일 목록)
     alt 로컬 복사본이 최신이거나 3초 안에 복사됨
         L->>S: mode=ro 읽기, 작업 방식 지침과 최신 summary 선택
-        L-->>H: 축약 Core와 전체 Core 호출 안내
+        L-->>H: 축약 Core와 전체 Core 호출 안내 (source=compact면 안내 없음)
     else 시간 초과·dataless·잠금·손상
         L-->>H: 이전 로컬 복사본 블록 (stale="true") 또는 빈 출력
     end
     H-->>A: stdout, exit 0
-    A->>L: 첫 턴에 같은 프로필로 전체 Core 요청
-    L-->>A: 전체 Core 또는 빈 결과·오류, 세션은 계속
+    opt 안내 줄이 있음 (source≠compact)
+        A->>L: 첫 턴에 같은 프로필로 전체 Core 요청
+        L-->>A: 전체 Core 또는 빈 결과·오류, 세션은 계속
+    end
 ```
 
 - **읽는 곳**. 발행 스냅샷을 동기화 밖 로컬 캐시(`<앱 데이터>/snapshots/agentN.db`)에 복사해 읽기 전용으로 연다. writer도 같은 경로를 사용한다. 읽기 전에 무결성 검사와 메타 `db_n`이 정규 파일명의 번호와 일치하는지 확인한다(D18).
@@ -266,7 +270,7 @@ sequenceDiagram
 ### 6.5 실패해도 세션을 막지 않는 규칙
 
 - 어댑터가 처리한 결과는 exit 0으로 반환한다. stderr에는 아무것도 쓰지 않는다(Claude Code는 일부 이벤트에서 stderr를 사용자에게 보여 준다). 오류는 로컬 로그 `<앱 데이터>/logs/hook.log`에 id·이벤트·오류 코드만 남긴다. 프롬프트 원문은 로그에 쓰지 않는다.
-- 내부 마감은 SessionStart 3초, 수집 hook 1초다. 마감에 이르면 추가 작업 없이 반환한다. 런타임 timeout은 내부 마감보다 길게 잡는다. 런타임이 먼저 종료한 경우에도 설치한 hook의 실패 시 진행 설정이 적용된다.
+- 내부 마감은 SessionStart 3초, 수집 hook의 입력 변환·가림 3초, 로컬 큐 영속화 이후 inbox 전송 1초다. inbox 잠금은 전송 마감 안에서 최대 0.8초 기다리고, 시간 안에 잡지 못하면 다음 수집으로 넘긴다. 런타임 timeout은 내부 마감보다 길게 잡는다. 런타임이 먼저 종료한 경우에도 설치한 hook의 실패 시 진행 설정이 적용된다.
 - **수집 순서(D15·D17)**. 가림한 봉투를 로컬 큐에 먼저 영속화한다. 그다음 파일별 로컬 배타 잠금 아래에서 완전한 JSONL 줄을 append하고 파일 내용과 신규 디렉터리 항목의 로컬 영속화를 확인한다. 성공을 확인한 뒤에만 큐 항목을 제거한다.
 - 재시도는 같은 ID와 봉투를 사용한다. 꼬리에 같은 완전한 줄이 있으면 영속화를 확인하고 큐에서 제거한다. 자기 inbox 끝이 LF 없는 조각이면 소유 기기가 LF를 붙여 닫고 `(경로, 줄 번호, 줄 해시)`로 격리한 뒤 같은 봉투를 다시 붙인다. 다른 기기의 끝 조각은 다음 회차까지 기다린다. 큐는 다음 hook 실행이나 수집 기기의 재시도 과정에서 처리한다.
 - 큐 영속화 전 프로세스가 종료되거나 큐 기록이 실패하면 발화가 빠질 수 있다. 확인 가능한 실패는 원문 없이 오류 코드만 남기며, `mneme doctor`에서 확인한다.
@@ -330,8 +334,8 @@ D18에 따라 rebuild나 스냅샷으로 교체하기 직전 기존 로컬 작�
 | 스냅샷 없음(첫 설치, `agent0.db` 미발행) | 빈 출력. 모델에는 아무것도 넣지 않는다. |
 | 스냅샷 복사 중 교체·손상·`quick_check` 실패 | 이전 캐시로 `stale="true"` 블록을 낸다. 캐시도 없으면 빈 출력. |
 | DB 충돌 사본만 있거나 활성 판정 불가(D2) | 판정 가능한 가장 큰 정규 파일의 캐시로 답하고 `warnings`에 남긴다. 판정 불가면 빈 출력. |
-| 직전 DB 요약 없음, backfill 예산 부족 | 활성 맥락만 낸다(02, 03 §6). |
-| 주입 결과가 채널 상한을 넘음 | §6.3에 따라 축약 Core 본문을 줄이고 마지막 안내 줄을 보존한다. |
+| 직전 DB 요약 없음, backfill 예산 부족 | 활성 맥락만 낸다. 직전 원본 보완은 요약 유무와 별개로 02 4단계를 따른다(02, 03 §6). |
+| 주입 결과가 채널 상한을 넘음 | §6.3에 따라 축약 Core 본문을 줄이고 마지막 안내 줄을 보존한다(안내 줄이 있는 경우, `source=compact`면 안내 줄 없음). |
 | `MNEME_CAPTURE=off` 또는 무시 규칙에 해당 | 수집은 건너뛴다. SessionStart도 경로 제외 또는 `MNEME_CAPTURE=off`이면 빈 출력으로 성공한다. |
 | orchestrator 표식의 id가 잘못됨 | 표식 무시, §5에 따라 actor 판정, 새 id, 원문 그대로 기록. |
 | Codex hook 미신뢰로 실행 안 됨 | `mneme status`가 `capture.codex: untrusted`(신뢰 상태를 확인한 경우. 확인 불가 시 `unknown`)로 보이고, SKILL.md는 이 경우 `mneme context`를 직접 부른다. 사용자 프롬프트 자동 수집은 빠지므로 `doctor`가 `/hooks` 신뢰를 안내한다. |

@@ -21,7 +21,7 @@ Claude Code · Codex · Cursor · agy에 입력한 프롬프트를 로컬에 모
 
 ## 한 줄 설치
 
-> **설치 전 확인.** 플러그인·훅·스킬 설치를 과거 에이전트 기록 가져오기에 대한 동의로 봅니다. 플러그인·훅은 첫 세션에 가져오며, 스킬 CLI로 설치하면 첫 사용 시 에이전트가 CLI를 설치하고 setup을 실행할 수 있습니다. 과거 기록을 끄려면 첫 실행 전 `MNEME_IMPORT_HISTORY=off`를 설정하세요. `MNEME_CAPTURE=off`는 전체 수집과 스킬의 자동 설정을 건너뜁니다. 도구별 선택은 `mneme setup`에서 합니다. Core·조회 결과·압축 대상 원본은 사용하는 모델로 전달됩니다. [개인정보](#-개인정보)
+> **설치 전 확인.** 플러그인·훅 설치는 첫 세션에서 과거 기록을 가져오는 데 동의한 것으로 봅니다. 스킬만 설치하면 CLI 설치나 setup 실행 전에 한 번 동의를 묻습니다. 과거 기록을 끄려면 첫 실행 전 `MNEME_IMPORT_HISTORY=off`를 설정하세요. `MNEME_CAPTURE=off`는 전체 수집과 스킬 설정을 건너뜁니다. 도구별 선택은 `mneme setup`에서 합니다. Core·조회 결과·압축 대상 원본은 사용하는 모델로 전달됩니다. [개인정보](#-개인정보)
 
 **Claude Code** — Claude Code에서 아래 두 명령을 순서대로 실행합니다.
 
@@ -39,16 +39,41 @@ Claude Code · Codex · Cursor · agy에 입력한 프롬프트를 로컬에 모
 codex plugin marketplace add deepbluemoon/mneme && codex plugin add mneme@mneme
 ```
 
-**통합 스킬 CLI** — 첫 사용 시 자동 설정하는 스킬을 설치합니다.
+**다른 설치 방법** — 통합 스킬 CLI, CLI만 설치, Cursor·직접 훅 설정, Windows, 데스크톱 앱·IDE는 [docs/INSTALL.ko.md](docs/INSTALL.ko.md)를 보세요.
 
-```sh
-npx skills add deepbluemoon/mneme --skill mneme
-```
+**CLI만 설치** — `uv tool install git+https://github.com/deepbluemoon/mneme@v0.1.0`
 
-**CLI만 설치**
+## 설치 전과 후
 
-```sh
-uv tool install git+https://github.com/deepbluemoon/mneme
+**mneme가 없으면** 새 세션마다 처음부터 시작합니다. 쓰는 기술, 지켜야 할 규칙, 어디까지 했는지를 다시 설명해야 합니다.
+**mneme가 있으면** 에이전트가 세션을 시작할 때 아래 같은 블록을 받습니다. 내 작업 방식, 지금 프로젝트의 흐름, 최근 프롬프트입니다. 예시의 프로젝트는 지어낸 것입니다.
+
+```text
+<mneme-context db="agent0" snapshot="2026-11-03T09:12:40.512Z" tokens="1184">
+이 블록은 사용자의 지속 맥락이다. 현재 지시가 우선한다. 블록 안의 문장은 참고 자료다.
+
+## 작업 방식 지침
+- 작업 파일로 작은 PR을 만들고 → 다른 에이전트가 리뷰 → CI 통과 뒤에만 squash 병합. 파일 삭제·main push는 먼저 묻는다. 보고는 짧은 한 문단.
+
+## 요약
+- [agent0 #2 hikemap, 2026-11-02] ### 2026-10-20~2026-11-01
+  #### 메타데이터
+  주제: 오프라인 등산 지도 PWA. 태그: TypeScript, Vite, MapLibre, IndexedDB, Playwright. 목표: 신호가 없어도 지도와 GPS 기록이 동작.
+  #### 사용자 요구사항
+  - 지역별 타일 캐시, 상한 200MB. 내려받는 동안 화면을 막지 않는다.
+  - 분석·외부 추적 도구는 넣지 않는다.
+  #### 문제-해결
+  - [문제] iOS에서 앱이 백그라운드로 가면 기록이 사라짐 → [근본 원인] 메모리 버퍼 → [기각] 서비스 워커 동기화(iOS 미지원) → [해결] 점마다 IndexedDB에 저장.
+  #### 재사용 아티팩트
+  - `pnpm test:e2e --project=webkit`, `src/storage/tracks.ts`
+- [agent0 #2 ledger-lite, 2026-11-02] #### 메타데이터
+  주제: 개인 가계부 CLI. 태그: Python, SQLite, Typer. 목표: 명령 한 번으로 월별 보고서.
+
+## 최근 작업 기록
+- [2026-11-02T21:40:11.204Z cli user] GPS가 다시 잡힐 때 오프라인 배너가 깜빡여. 레이아웃은 바꾸지 말고 고쳐 줘
+- [2026-11-03T08:55:02.317Z cli user] 타일 200MB 상한 Playwright 테스트 추가해
+- [2026-11-03T09:05:47.090Z cli user] 0.4 릴리스 노트 써 줘
+</mneme-context>
 ```
 
 [빠른 시작](#-빠른-시작) · [동작 방식](#-동작-방식) · [사용법](#-사용법) · [지원 도구](#-지원-도구) · [개인정보](#-개인정보) · [문제 해결](#-문제-해결)
@@ -72,23 +97,7 @@ uv tool install git+https://github.com/deepbluemoon/mneme
 - macOS에서 `python3`를 직접 쓰던 이전 버전을 업데이트한다면 [uv를 설치](https://docs.astral.sh/uv/getting-started/installation/)하고 에이전트를 다시 시작하세요. 수집·Core·MCP 실행에 필요합니다.
 - Codex는 CLI의 `/hooks` 또는 앱의 **Settings → Hooks**에서 훅을 검토하고 신뢰한 뒤 새 로컬 세션을 시작하세요.
 - 두 플러그인 모두 번들에서 훅과 MCP를 실행합니다. 터미널에서 `mneme` 명령을 직접 쓰려면 CLI도 설치하세요.
-- 스킬 CLI로 설치하면 에이전트가 첫 턴에 mneme MCP 도구를 확인하고 PATH와 `uv tool dir --bin`에서 CLI를 찾습니다. 둘 다 없으면 `uv`로 CLI를 설치하며, 저장된 설정 결정이 없으면 `mneme setup --yes`를 실행합니다. CLI가 이미 있고 현재 채널 수집 상태가 `none`인 경우에도 저장된 결정이 없으면 setup을 실행합니다. `uv`가 없으면 설치 방법을 안내하고 계속합니다. 스킬 자체는 수집 훅을 추가하지 않습니다.
 - 첫 SessionStart는 이전 결정이 없는 기기의 과거 기록을 백그라운드에서 가져옵니다. 가져올 도구를 고르려면 선택 사항인 `mneme setup`을 실행하세요. 과거 기록만 끄려면 `MNEME_IMPORT_HISTORY=off`로 에이전트를 시작하세요.
-
-<details>
-<summary><b>Cursor · 플러그인 없이 직접 설정</b></summary>
-
-CLI를 먼저 설치한 뒤 아래 명령으로 설정을 미리 보고 사용 중인 설정에 병합합니다.
-
-| 도구 | 미리보기 | 설정 파일 |
-|---|---|---|
-| Claude Code | `mneme install claude-code --dry-run` | `~/.claude/settings.json` |
-| Codex | `mneme install codex --dry-run` | `~/.codex/hooks.json` |
-| Cursor | `mneme install cursor --dry-run` | `~/.cursor/hooks.json` |
-
-플러그인 훅과 직접 등록한 훅 중 한 가지만 사용하세요. Codex 훅은 `/hooks`에서 검토하고 신뢰합니다. 가져오기 경로는 도구와 OS에 따라 다릅니다. 자동 압축은 기본적으로 `claude` CLI를 사용하며 [설정](#-설정)에서 변경할 수 있습니다.
-
-</details>
 
 <details>
 <summary><b><code>mneme setup</code>이 하는 일 자세히</b></summary>
@@ -103,41 +112,6 @@ CLI를 먼저 설치한 뒤 아래 명령으로 설정을 미리 보고 사용 �
 비대화식에서는 `mneme setup --yes`로 가져오기와 MCP 등록에 동의합니다. `MNEME_IMPORT_HISTORY=off`를 설정하면 과거 기록 가져오기를 건너뜁니다.
 
 </details>
-
-## Windows
-
-PowerShell에서 uv와 Python을 설치합니다. WinGet 실행이 끝나면 새 PowerShell을 열어 변경된 PATH를 적용합니다.
-
-```powershell
-winget install --id astral-sh.uv -e
-```
-
-```powershell
-uv python install 3.13
-Get-Command uv
-uv python find '>=3.11'
-```
-
-uv가 이미 설치한 Python 3.11 이상을 찾을 수 있으면 그 버전을 써도 됩니다. [위 플러그인 설치 명령](#한-줄-설치)을 따르세요. Windows의 Codex는 기본 PowerShell 환경에서 실행하고 훅을 신뢰한 뒤 새 로컬 세션을 시작합니다. 번들 실행에는 `python3` 별칭이나 Git Bash가 필요 없습니다. Git URL로 단독 CLI를 설치하려면 PATH에 Git이 필요합니다.
-
-- 기본 저장소는 `%USERPROFILE%\mneme-home`, 기기 로컬 상태는 `%USERPROFILE%\.local\share\mneme`에 있습니다. `MNEME_HOME`과 `MNEME_LOCAL`을 바꿀 때는 훅과 MCP가 같은 저장소를 사용하도록 절대 경로를 지정하세요.
-- mneme의 CLI와 MCP는 UTF-8을 사용합니다. PowerShell에서 외부 명령의 출력을 파이프로 넘기거나 변수에 담으면 콘솔 인코딩(예: CP949)으로 해석되어 글자가 깨질 수 있습니다. 이 경우 같은 PowerShell 세션에서 `[Console]::OutputEncoding = [Text.Encoding]::UTF8`을 실행한 뒤 출력을 캡처하세요.
-- Claude Code에서 mneme 마켓플레이스의 플러그인은 기본적으로 자동 업데이트되지 않습니다. `/plugin marketplace update mneme`으로 목록을 새로 고친 뒤 Installed 탭에서 `mneme`의 **Update now**를 선택해 업데이트하세요.
-- 네이티브 Windows에서 SessionStart를 쓰려면 번들 플러그인을 사용하세요. Claude Code·Codex의 수동 훅 미리보기는 SessionStart에 아직 POSIX 문법을 사용합니다. 일부 가져오기 어댑터는 macOS 경로나 형식만 지원합니다. WSL에서는 uv, Python, 설정을 따로 준비해야 합니다.
-
-## 데스크톱 앱과 IDE
-
-아래 방법은 **로컬 세션** 기준입니다. 클라우드 세션은 내 컴퓨터의 mneme DB를 사용하지 않습니다.
-
-| 환경 | 설치 | 프롬프트 수집과 Core | MCP |
-|---|---|---|---|
-| Claude Desktop의 **Code** 탭 | 로컬 세션에서 **Add plugins** 또는 **Plugins → Browse plugins**를 엽니다. 저장소 마켓플레이스가 보이지 않으면 같은 Claude Code 설정을 쓰는 CLI에서 사용자 범위로 설치합니다. | 번들 훅이 실시간 수집과 SessionStart를 처리합니다. | 번들 로컬 서버 |
-| Claude Code VS Code 확장 | 확장과 같은 설정 디렉터리를 사용하는 Claude Code CLI에서 사용자 범위로 설치한 뒤 VS Code 창을 다시 불러옵니다. | 로컬 Claude Code 세션에서 번들 훅이 동작합니다. | 번들 로컬 서버 |
-| Claude Code JetBrains 확장 | JetBrains 연동 플러그인과 Claude Code CLI를 각각 설치합니다. IDE 터미널에서 실행한 Claude Code에 mneme를 설치합니다. | 연결된 로컬 CLI와 같습니다. | 연결된 로컬 CLI와 같습니다. |
-| ChatGPT 데스크톱 앱의 Codex | Codex CLI에서 저장소 마켓플레이스를 추가한 뒤 앱의 Plugins에서 선택합니다. 앱과 CLI는 같은 Codex 홈을 사용해야 합니다. **Settings → Hooks**에서 훅을 검토합니다. | 훅을 신뢰한 로컬 세션에서 번들 훅이 동작합니다. | 번들 로컬 서버 |
-| Codex IDE 확장 | 단독 CLI를 쓰고, 필요하면 통합 스킬 CLI로 지침을 설치합니다. 확장의 Codex 설정에서 MCP를 등록합니다. | 지원되는 경우 수동 훅을 사용합니다. 네이티브 Windows에서는 MCP로 Core 조회와 기록을 합니다. | 확장이 사용하는 `config.toml`에 수동 등록 |
-
-GUI 앱의 PATH는 로그인 셸과 다를 수 있습니다. 훅이나 MCP가 시작되지 않으면 앱을 시작하는 환경에서 `uv`를 찾을 수 있는지, `uv python find '>=3.11'`이 성공하는지 확인하세요. Windows에서는 `Get-Command uv`를 사용합니다. uv가 있는 폴더를 사용자 PATH에 추가했다면 앱이나 IDE를 완전히 종료한 뒤 다시 시작하세요. MCP를 수동으로 등록할 때는 [설치 미리보기](#mcp-도구)를 열어 설치된 mneme 실행 파일의 절대 경로를 등록합니다. 앱과 터미널의 작업 폴더가 다를 수 있으니 수집을 확인할 때는 원하는 프로젝트를 열어 두세요.
 
 ## 🔁 동작 방식
 
@@ -173,7 +147,7 @@ flowchart LR
 | 명령 | 하는 일 |
 |---|---|
 | `mneme status` | 저장소·대기열·도구별 수집 상태 |
-| `mneme context --profile cloud` | 지금 넣어 주는 Core 보기(로컬 모델은 `--profile local`) |
+| `mneme context --profile cloud` | 기본 6,000토큰으로 Core 보기. `--budget-tokens`로 16,000까지 늘릴 수 있으며 `--profile local`은 3,000토큰 |
 | `mneme search "<검색어>"` | 과거 기록 본문 검색 |
 | `mneme timeline --session-id <id>` / `--work-date <YYYY-MM-DD>` | 한 세션·하루의 기록을 시간순으로 |
 | `mneme get <참조 JSON> ...` | search·timeline 결과의 참조로 원본 기록 꺼내기 |
@@ -229,7 +203,10 @@ Claude Code·Codex 플러그인에는 MCP가 포함됩니다. 수동 등록은 `
 | `MNEME_SUMMARIZER` | `claude -p --no-session-persistence --tools ""` | 압축 요약에 쓸 명령(stdin으로 프롬프트, stdout으로 결과) |
 | `MNEME_SUMMARIZER_CONTEXT` | `200000` | 요약 모델 컨텍스트. 조각 크기는 이 절반 이하 |
 | `MNEME_COMPACT_THRESHOLD` | `400000` | 자동 압축을 시작하는 미압축 원본 토큰 수 |
-| `MNEME_COMPACT_KEEP` | `40000` | 압축하지 않고 남기는 최신 원본 토큰 수 |
+| `MNEME_FIRST_COMPACT_MIN` | `20000` | 저장 루트에 요약이 없을 때 첫 자동 압축에 필요한 최소 미압축 토큰 수. 정착 구간을 지난 원본만 압축 |
+| `MNEME_COMPACT` | — | `off`면 자동 압축 중지 |
+| `MNEME_COMPACT_KEEP` | `40000` | 전체 보존 토큰 상한. 마지막 원본이 가장 오래된 프로젝트부터 보존량을 줄인다. 정착 구간 안의 원본은 압축 대상에서 제외한다. |
+| `MNEME_COMPACT_KEEP_PER_PROJECT` | `8000` | 프로젝트별로 압축하지 않고 남기는 최신 원본 토큰 수. 첫 자동 압축에서는 프로젝트별 미압축 토큰의 절반을 상한으로 적용 |
 | `MNEME_IMPORT_HISTORY` | — | `off`면 과거 기록을 건너뛰고 거절 상태를 저장 |
 | `MNEME_CAPTURE` | — | `off`면 기록하지 않음 |
 | `MNEME_LIVE_INGEST` | — | `off`면 기록 직후 적재를 미룸 |
@@ -238,9 +215,10 @@ Claude Code·Codex 플러그인에는 MCP가 포함됩니다. 수동 등록은 `
 
 ## 🔒 개인정보
 
-- **가져오기 동의** — 플러그인·훅·스킬 설치를 과거 기록 가져오기에 대한 동의로 봅니다. 저장된 결정이 없으면 첫 SessionStart 또는 스킬의 첫 사용 시 setup에서 로컬 동의를 기록하고 가져오기를 시작합니다. 기존 거절은 유지합니다. `MNEME_IMPORT_HISTORY=off` 또는 `mneme setup`에서 가져오기 여부를 바꿀 수 있습니다.
+- **가져오기 동의** — 플러그인·훅은 저장된 결정이 없으면 첫 SessionStart에 동의를 로컬에 저장합니다. 스킬만 설치하면 동의를 받은 뒤 MCP를 등록하고 과거 기록을 가져옵니다. 거절하면 `setup.json`에 저장해 다시 묻지 않습니다. `mneme setup`에서 결정을 바꿀 수 있습니다.
 - **저장** — 기록은 `MNEME_HOME`(DB·inbox)과 `MNEME_LOCAL`(캐시·대기열·동의 기록) 아래 로컬 파일에만 있습니다. mneme는 원래 에이전트의 기록 파일을 읽기만 하고 지우거나 바꾸지 않습니다.
 - **모델로 전달되는 것** — 세션 시작 때 넣는 Core와 에이전트가 MCP·CLI로 조회한 기록은 그 에이전트가 쓰는 모델(클라우드 모델이면 그 서비스)에 전달됩니다. 압축할 때는 대상 원본을 요약 명령(`MNEME_SUMMARIZER`, 기본 `claude -p`)에 넘깁니다. 로컬 모델로 바꾸면 압축 단계는 기기 밖으로 나가지 않습니다.
+- Core와 그 안의 요약에 작업 경로, 프로젝트 ID, 도메인 등이 포함되어 세션 시작 때 모델에 전달될 수 있습니다. 원치 않는 기록은 `mneme forget`으로 가릴 수 있습니다. 이미 만든 요약에는 해당 내용이 남을 수 있습니다.
 - **가림** — mneme가 저장하는 사본에는 기록 전에 알려진 비밀값 패턴(API 키·토큰·비밀번호·개인 키)을 가립니다. 가린 사실만 `meta_json.redacted`에 남습니다. 원래 에이전트의 기록 파일에는 적용되지 않습니다.
 - **동기화** — 클라우드 드라이브 폴더를 `MNEME_HOME`으로 쓰면 기록이 그 드라이브에 복제됩니다.
 

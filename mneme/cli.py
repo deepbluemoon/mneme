@@ -20,6 +20,8 @@ COMMANDS = {
     "timeline": "mneme.query:timeline_main",
     "get": "mneme.query:get_main",
     "compact": "mneme.compact:compact_main", # max (T022)
+    "reclassify": "mneme.reclassify:reclassify_main",
+    "forget": "mneme.reclassify:forget_main",
     "rebuild": "mneme.ops:rebuild_main",     # max (T025)
     "verify": "mneme.ops:verify_main",       # max (T025)
     "doctor": "mneme.ops:doctor_main",       # max (T025)

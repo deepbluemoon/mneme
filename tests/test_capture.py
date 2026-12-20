@@ -179,3 +179,24 @@ def test_record_rejects_unknown_meta_key_but_hook_boundary_does_not(paths, capsy
     assert record_main(["--content", "fake", "--meta", '{"version":1,"tags":["a"]}']) == 0
     # Hooks call record() directly: an odd key is left for ingest to quarantine, input is never blocked.
     assert record(make_envelope("fake hook", session="cli:test", meta={"version": 1, "color": "red"})) == "accepted"
+
+
+@pytest.mark.parametrize("claude,codex,explicit,expected", [
+    ("sender", "", None, "cc:sender"),
+    ("", "thread", None, "codex:thread"),
+    ("sender", "thread", None, None),
+    ("", "", None, None),
+    ("sender", "", "manual", "manual"),
+])
+def test_orchestrator_sender_session(paths, monkeypatch, claude, codex, explicit, expected):
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", claude)
+    monkeypatch.setenv("CODEX_THREAD_ID", codex)
+    args = ["--actor", "orchestrator", "--content", "review"]
+    if explicit:
+        args.extend(["--session", explicit])
+    assert record_main(args) == 0
+    session = json.loads(next(paths[0].rglob("*.jsonl")).read_text())["session_id"]
+    if expected:
+        assert session == expected
+    else:
+        assert uuid.UUID(session).version == 7

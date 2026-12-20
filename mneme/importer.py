@@ -17,11 +17,13 @@ from .capture import capture_disabled, capture_skipped, record
 from .envelope import json_object, session_id, validate
 from .home import home, local_dir
 from .ingest import DAY_FILE
-from .injected import CODEX_INJECTED, COMMAND_OUTPUT, INJECTED
+from .injected import CODEX_INPUT_PREFIXES, INJECTED, MACHINE
 from .project import project_metadata
-from .store import DB_NAME, check_schema
+from .redact import redact_envelope
+from .store import DB_NAME, check_schema, input_digest
 
 CODEX_FILE = re.compile(r"rollout-.+-([0-9a-fA-F-]{36})\.jsonl")
+EXTERNAL_IMPORT_TURN = re.compile(r"external-import-turn-[0-9]+")
 LOCAL_PATTERNS = {
     "agy": ("history.jsonl", "brain/*/.system_generated/logs/transcript_full.jsonl"),
     "vscode-chat": ("*/chatSessions/*.jsonl", "*/chatSessions/*.json"),
@@ -51,7 +53,7 @@ def _claude_prompt(event: dict):
     if not isinstance(message, dict):
         return None
     text = _text(message.get("content"), ("text",))
-    prefixes = COMMAND_OUTPUT if "turnOrigin" in event else INJECTED
+    prefixes = MACHINE if "turnOrigin" in event else INJECTED
     stripped = text.lstrip()
     if not stripped or stripped.startswith(prefixes):
         return None
@@ -83,7 +85,7 @@ def _codex_prompt(item, session, cwd):
     if item.get("type") not in CODEX_USER_TYPES:
         return None
     text = _codex_content(item)
-    if not text or not text.strip() or text.lstrip().startswith(CODEX_INJECTED):
+    if not text or not text.strip() or text.lstrip().startswith(CODEX_INPUT_PREFIXES):
         return None
     return text, session, item.get("id") or item.get("uuid"), cwd
 
@@ -197,7 +199,11 @@ def _since(value: str) -> date:
     raise argparse.ArgumentTypeError("expected YYYY-MM-DD")
 
 
-def _existing_ids() -> set[str]:
+def _external_import_turn(turn) -> bool:
+    return isinstance(turn, str) and EXTERNAL_IMPORT_TURN.fullmatch(turn) is not None
+
+
+def _existing_ids(original_hashes: set[str] | None = None) -> set[str]:
     root, local = home(), local_dir()
     seen = set()
     for path in local.glob("agent*.db"):
@@ -205,6 +211,12 @@ def _existing_ids() -> set[str]:
             with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True)) as db:
                 check_schema(db)
                 seen.update(ident for ident, in db.execute("SELECT id FROM records"))
+                if original_hashes is not None:
+                    for turn, digest, content in db.execute(
+                            "SELECT turn_id, norm_sha256, CASE WHEN norm_sha256 IS NULL THEN content END "
+                            "FROM records WHERE kind = 'record'"):
+                        if not _external_import_turn(turn) and (digest := digest or input_digest(content, min_chars=1)):
+                            original_hashes.add(digest)
 
     # The writer may have yet to consume lines from an earlier import.
     quarantine = local / "quarantine"
@@ -217,18 +229,24 @@ def _existing_ids() -> set[str]:
             for number, raw in enumerate(stream, 1):
                 if not raw.endswith(b"\n"):
                     break
-                if b"transcript" not in raw and b"export" not in raw:
+                if original_hashes is None and b"transcript" not in raw and b"export" not in raw:
                     continue
                 try:
                     entry = validate(json_object(raw))
                 except (ValueError, RecursionError):
                     continue
-                if entry.get("meta_json", {}).get("via") not in ("transcript", "export"):
+                meta = entry.get("meta_json", {})
+                imported = meta.get("via") in ("transcript", "export")
+                if not imported and original_hashes is None:
                     continue
                 digest = hashlib.sha256(raw[:-1]).hexdigest()
                 key = hashlib.sha256(f"{relative}:{number}:{digest}".encode()).hexdigest()
                 if not (quarantine / f"{key}.json").exists():
-                    seen.add(entry["id"])
+                    if imported:
+                        seen.add(entry["id"])
+                    if original_hashes is not None and not _external_import_turn(meta.get("agent", {}).get("turn_id")):
+                        if prompt_hash := input_digest(entry["content"], min_chars=1):
+                            original_hashes.add(prompt_hash)
     return seen
 
 
@@ -358,7 +376,7 @@ def _sources(root, args, stats):
     yield from pending.values()
 
 
-def _import_sources(root, args, stats, seen, latest):
+def _import_sources(root, args, stats, seen, latest, original_hashes):
     rows, tool_rows, sent = {}, {}, {}
     # UUIDv7 timestamps can differ between sources. The suffix hashes thread and item.
     if args.channel == "codex":
@@ -410,6 +428,13 @@ def _import_sources(root, args, stats, seen, latest):
             if capture_skipped(envelope):
                 stats["skipped"] += 1
                 continue
+            prompt_hash = None
+            if original_hashes is not None:
+                prompt_hash = input_digest(redact_envelope(envelope)["content"], min_chars=1)
+                if _external_import_turn(agent.get("turn_id")) and prompt_hash in original_hashes:
+                    stats["skipped"] += 1
+                    continue
+            status = "accepted"
             if not args.dry_run:
                 status = record(envelope)
                 if status == "skipped":
@@ -417,6 +442,8 @@ def _import_sources(root, args, stats, seen, latest):
                     continue
                 if status == "accepted":
                     stats["accepted"] += 1
+            if status == "accepted" and prompt_hash and not _external_import_turn(agent.get("turn_id")):
+                original_hashes.add(prompt_hash)
             seen.add(ident)
         except (ValueError, RecursionError):
             stats["skipped"] += 1
@@ -492,12 +519,13 @@ def import_transcripts(channel, *, root=None, since=None, dry_run=False):
         root = root.expanduser() if root is not None else transcript_root(channel)
         latest = datetime.now(UTC) + timedelta(days=1)
         try:
-            seen = _existing_ids()
+            original_hashes = set() if channel == "codex" else None
+            seen = _existing_ids(original_hashes)
             if channel in LOCAL_PATTERNS:
                 from .local_transcripts import import_local
                 import_local(root, args, stats, seen, latest)
             else:
-                _import_sources(root, args, stats, seen, latest)
+                _import_sources(root, args, stats, seen, latest, original_hashes)
         except (OSError, sqlite3.Error, ValueError):
             stats["errors"] += 1
     return stats

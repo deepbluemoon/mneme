@@ -14,6 +14,12 @@ from mneme.envelope import MAX_LINE, MAX_META, encode, make_envelope
 from mneme.ingest import ingest_once
 
 
+PRIOR_RECORD = "직전 원본으로 세대 간 보완을 검증한다."
+ACTIVE_RECORD = "활성 원본으로 현재 세대에서 읽기를 검증한다."
+EARLY_RECORD = "초기 원본으로 최초 세대에서 읽기를 검증한다."
+RECENT_RECORD = "가짜 원문으로 최근 기록 선택을 검증한다."
+
+
 @pytest.fixture
 def storage(tmp_path, monkeypatch):
     root, local = tmp_path / "sync", tmp_path / "local"
@@ -240,7 +246,8 @@ def test_mcp_context_matches_cli_budget_session_and_backfill(storage, capsys):
         assert result["content"] == [{"type": "text", "text": cli}]
     core = replies[1]["result"]["structuredContent"]
     assert core["backfill"] == "agent1:3" and core["work_style"] == "새 작업 방식"
-    assert 3000 < core["used_tokens"] <= 16000
+    assert 0 < core["used_tokens"] <= 6000 and not core["records"]
+    assert 7000 < replies[2]["result"]["structuredContent"]["used_tokens"] <= 16000
     assert replies[3]["result"]["structuredContent"]["used_tokens"] <= 3000
     assert replies[4]["result"]["structuredContent"]["records"] == []
     assert 0 < replies[5]["result"]["structuredContent"]["used_tokens"] <= 500
@@ -280,7 +287,7 @@ def test_mcp_context_reports_invalid_values_budget_and_missing_snapshot(storage,
 
 def test_core_rejects_higher_cloud_stub_and_reports_legacy_schema(storage, capsys):
     root, _ = storage
-    _publish_records(root, {"content": "합성 원본"})
+    _publish_records(root, {"content": "합성 원본으로 읽기 동작을 다시 검증한다."})
     assert json.loads(_context(capsys, "--format", "json"))["records"]
     stub = root / ".agent1.db.icloud"
     stub.touch()
@@ -449,16 +456,19 @@ def _tokens(text):
 def test_full_core_profiles_budget_and_trims_newest_original_tail(storage, capsys):
     root, _ = storage
     body = "시작 " + "가" * 7000 + " 마지막"
-    _publish_records(root, {"content": "이전 기록"}, {"content": body})
+    _publish_records(root, {"content": "이전 기록에 검증할 합성 문장을 추가한다."}, {"content": body})
 
     local = _context(capsys, "--format", "json", "--profile", "local")
     cloud = _context(capsys, "--format", "json")
     local_core, cloud_core = json.loads(local), json.loads(cloud)
     assert _tokens(local) == local_core["used_tokens"] <= 3000
-    assert 3000 < _tokens(cloud) == cloud_core["used_tokens"] <= 16_000
+    assert 3000 < _tokens(cloud) == cloud_core["used_tokens"] <= 6_000
     assert local_core["records"][0]["content"].startswith("… [잘림]")
     assert local_core["records"][0]["content"].endswith("마지막")
-    assert [r["content"] for r in cloud_core["records"]] == ["이전 기록", body]
+    assert cloud_core["records"][0]["content"].startswith(loader.CLIPPED)
+    assert cloud_core["records"][0]["content"].endswith("마지막")
+    expanded = json.loads(_context(capsys, "--format", "json", "--budget-tokens", "16000"))
+    assert [r["content"] for r in expanded["records"]] == ["이전 기록에 검증할 합성 문장을 추가한다.", body]
     limited = _context(capsys, "--profile", "cloud", "--budget-tokens", "90", "--max-chars", "250")
     assert "마지막" in limited and len(limited) <= 250 and _tokens(limited) <= 90
 
@@ -494,11 +504,11 @@ def test_empty_or_missing_snapshot_has_no_text_and_json_warning(storage, capsys)
 
 def test_reads_published_snapshot_and_stale_cache_without_sync_sidecars(storage, capsys):
     root, _ = storage
-    _publish_records(root, {"content": "보관된 원본", "session_id": "keep"},
+    _publish_records(root, {"content": "보관된 원본으로 스냅샷 읽기를 검증한다.", "session_id": "keep"},
                      {"content": "다른 세션", "session_id": "other"})
     before = (root / "agent0.db").read_bytes()
     fresh = json.loads(_context(capsys, "--session", "keep", "--format", "json"))
-    assert [row["content"] for row in fresh["records"]] == ["보관된 원본"]
+    assert [row["content"] for row in fresh["records"]] == ["보관된 원본으로 스냅샷 읽기를 검증한다."]
     assert fresh["stale"] is False
     assert (root / "agent0.db").read_bytes() == before
 
@@ -511,7 +521,7 @@ def test_reads_published_snapshot_and_stale_cache_without_sync_sidecars(storage,
     assert sorted(p.name for p in root.iterdir()) == ["agent0.db", "inbox"]
 
 
-def _publish_summaries(root, local, number, summaries, *, raw_count=0, raw_content="fixture",
+def _publish_summaries(root, local, number, summaries, *, raw_count=0, raw_content="Synthetic original for the Core fixture",
                        raw_id="fixture-record", raw_actor="user"):
     init = {
         "id": f"fixture-init-{number}", "event": "init", "db_n": number, "epoch": 0,
@@ -523,26 +533,27 @@ def _publish_summaries(root, local, number, summaries, *, raw_count=0, raw_conte
             now = f"2026-01-01T00:{number:02d}:{index:02d}.000Z"
             db.execute(
                 """INSERT INTO records (id, kind, created_at, ingested_at, session_id,
-                   device_id, epoch, content, token_count, compact_no, work_style, supersedes)
-                   VALUES (?, 'summary', ?, ?, ?, 'test-device', 0, ?, ?, ?, ?, ?)""",
+                   device_id, epoch, content, token_count, compact_no, work_style, supersedes, project)
+                   VALUES (?, 'summary', ?, ?, ?, 'test-device', 0, ?, ?, ?, ?, ?, ?)""",
                 (ident, now, now, *(session or ["test"]), content, _tokens(content), index,
-                 meta.get("work_style"), ",".join(meta.get("supersedes", [])) or None),
+                 meta.get("work_style"), ",".join(meta.get("supersedes", [])) or None, meta.get("project")),
             )
         initial_count, = db.execute("SELECT count(*) FROM records WHERE kind = 'record'").fetchone()
         for index in range(initial_count, initial_count + raw_count):
+            body = f"{raw_content} [{index}]" if raw_count > 1 else raw_content
             db.execute(
                 """INSERT INTO records (id, kind, created_at, ingested_at, source, actor, work_date,
-                   session_id, device_id, epoch, content, token_count)
-                   VALUES (?, 'record', ?, ?, 'cli', ?, '2026-01-01', 'test', 'test-device', 0, ?, ?)""",
-                (f"{raw_id}-{index}", init["created_at"], init["created_at"], raw_actor, raw_content,
-                 _tokens(raw_content)),
+                   session_id, device_id, epoch, content, token_count, norm_sha256)
+                   VALUES (?, 'record', ?, ?, 'cli', ?, '2026-01-01', 'test', 'test-device', 0, ?, ?, ?)""",
+                (f"{raw_id}-{index}", init["created_at"], init["created_at"], raw_actor, body,
+                 _tokens(body), store.input_digest(body)),
             )
         db.commit()
         store.publish(db, number, root, local, check_writer=lambda: None)
 
 
 def _two_generations(root, local):
-    _publish_records(root, {"content": "초기 원본"})
+    _publish_records(root, {"content": EARLY_RECORD})
     _publish_summaries(root, local, 0, [("ignored", "두 세대 전 요약", {"version": 1})])
     _publish_summaries(root, local, 1, [
         ("old", "대체된 요약", {"version": 1, "work_style": "이전 작업 방식"}),
@@ -562,7 +573,7 @@ def test_backfill_when_active_db_has_no_summary_even_with_many_records(storage, 
     block = _context(capsys)
     assert "## 작업 방식 지침\n- 새 작업 방식" in block and "## 최근 작업 기록" in block
     assert context["backfill"] == "agent1:3"  # 최신 3건, 대체된 old와 agent0은 제외
-    assert [row["id"] for row in context["summaries"]] == ["prior", "prior2", "prior3"]
+    assert [row["id"] for row in context["summaries"]] == ["prior3", "prior2", "prior"]  # D32: 최신부터
 
 
 def test_no_backfill_once_active_db_has_own_summary(storage, capsys):
@@ -577,7 +588,7 @@ def test_no_backfill_once_active_db_has_own_summary(storage, capsys):
 
 def test_backfill_skipped_without_previous_db(storage, capsys):
     root, local = storage
-    _publish_records(root, *({"content": f"원본 {i}"} for i in range(3)))
+    _publish_records(root, *({"content": f"독립적인 합성 원문으로 보완을 검증한다. {i}"} for i in range(3)))
     context = json.loads(_context(capsys, "--format", "json"))
     assert context["db_n"] == 0 and context["backfill"] is None
     assert context["summaries"] == [] and len(context["records"]) == 3
@@ -592,7 +603,7 @@ def test_backfill_skipped_without_previous_db(storage, capsys):
     assert "backfill_snapshot_unavailable" in context["warnings"] and context["records"]
 
 
-def test_hook_uses_latest_summary_prefix_instead_of_raw_records(storage, capsys):
+def test_hook_keeps_newest_end_of_long_summary(storage, capsys):
     root, local = storage
     _publish_records(root, {"content": "최근 원문"})
     content = "요약의 시작 " + "A" * 13_000 + " 요약의 끝"
@@ -600,8 +611,9 @@ def test_hook_uses_latest_summary_prefix_instead_of_raw_records(storage, capsys)
         ("latest", content, {"version": 1, "work_style": "간결한 작업 방식"}),
     ])
     hook = _context(capsys, "--format", "hook-codex")
-    assert "간결한 작업 방식" in hook and "요약의 시작" in hook and "[잘림]" in hook
-    assert "최근 원문" not in hook and "요약의 끝" not in hook
+    # D32 ④: summary는 앞을 잘라 뒤쪽 최신 구간을 남긴다. 남은 예산이 없으면 원본은 빠진다.
+    assert "간결한 작업 방식" in hook and "요약의 끝" in hook and "[잘림]" in hook
+    assert "최근 원문" not in hook and "요약의 시작" not in hook
     assert _tokens(hook) <= 2500
 
 
@@ -616,7 +628,7 @@ def test_snapshot_with_wrong_db_number_is_not_accepted(storage, capsys):
 
 def test_corrupt_snapshot_without_cache_still_prints_hook_instruction(storage, capsys):
     root, _ = storage
-    _publish_records(root, {"content": "가짜 원문"})
+    _publish_records(root, {"content": RECENT_RECORD})
     (root / "agent0.db").write_bytes(b"invalid SQLite snapshot")
     assert _context(capsys, "--format", "hook-codex", "--profile", "local") == (
         "전체 Core: mneme context --profile local\n"
@@ -626,7 +638,7 @@ def test_corrupt_snapshot_without_cache_still_prints_hook_instruction(storage, c
 @pytest.mark.parametrize("limit", ["--budget-tokens", "--max-chars"])
 def test_hook_keeps_instruction_when_limit_is_too_small_for_any_context(storage, capsys, limit):
     root, _ = storage
-    _publish_records(root, {"content": "가짜 원문"})
+    _publish_records(root, {"content": RECENT_RECORD})
     assert _context(capsys, "--format", "hook-claude", limit, "1") == (
         "전체 Core: mneme context --profile cloud\n"
     )
@@ -652,7 +664,7 @@ def test_loader_estimates_korean_and_emoji_conservatively():
 
 def test_json_distinguishes_budget_exhaustion_from_no_candidates(storage, capsys):
     root, _ = storage
-    _publish_records(root, {"content": "가짜 원문"})
+    _publish_records(root, {"content": RECENT_RECORD})
     result = json.loads(_context(capsys, "--format", "json", "--budget-tokens", "1"))
     assert result["records"] == []
     assert result["warnings"] == ["output_budget_exceeded"]
@@ -674,12 +686,121 @@ def test_clipping_never_divides_zwj_emoji(tail):
 
 def test_hook_without_summary_keeps_only_three_recent_records(storage, capsys):
     root, _ = storage
-    _publish_records(root, {"content": "가짜 원문 1"}, {"content": "가짜 원문 2"},
-                     {"content": "가짜 원문 3", "actor": "unknown"}, {"content": "가짜 원문 4"},
+    _publish_records(root, {"content": f"{RECENT_RECORD} 1"}, {"content": f"{RECENT_RECORD} 2"},
+                     {"content": f"{RECENT_RECORD} 3", "actor": "unknown"}, {"content": f"{RECENT_RECORD} 4"},
                      {"content": "위임 지시", "actor": "orchestrator"})
     hook = _context(capsys, "--format", "hook-codex")
-    assert ["가짜 원문 " + str(index) in hook for index in range(1, 5)] == [False, True, True, True]
+    assert [RECENT_RECORD + " " + str(index) in hook for index in range(1, 5)] == [False, True, True, True]
     assert "위임 지시" not in hook
+
+
+def test_core_prefers_current_project_and_deduplicates_latest_body(storage, capsys, monkeypatch):
+    import io
+
+    from mneme import hooks
+
+    root, _ = storage
+    same = "This synthetic prompt was duplicated across two sessions."
+    latest = same.replace("was duplicated", "was  duplicated")
+    preferred = "This older prompt belongs to the requested project."
+    other = "This newer prompt belongs to the different project."
+    newest = "This is the newest prompt from the different project."
+    _publish_records(root,
+                     {"content": same, "meta_json": {"version": 1, "project": "beta"}},
+                     {"content": preferred, "session_id": "A", "meta_json": {"version": 1, "project": "alpha"}},
+                     {"content": latest, "session_id": "B", "meta_json": {"version": 1, "project": "alpha"}},
+                     {"content": other, "session_id": "C", "meta_json": {"version": 1, "project": "beta"}},
+                     {"content": newest, "meta_json": {"version": 1, "project": "beta"}},
+                     {"content": "짧은 지시 확인"})
+    core = json.loads(_context(capsys, "--format", "json", "--session", "A"))
+    assert [row["content"] for row in core["records"]] == [preferred]
+    (_, reply), _ = _query_calls(("context", {"session_id": "A"}))
+    assert reply["result"]["structuredContent"]["records"] == core["records"]
+    assert main(["search", "짧은 지시 확인"]) == 0
+    assert json.loads(capsys.readouterr().out)["items"]
+
+    monkeypatch.setattr(sys, "stdin", io.StringIO('{"session_id":"new","cwd":"/gone/alpha"}'))
+    assert hooks.hook_main(["claude-code", "session-start"]) == 0
+    result = capsys.readouterr().out
+    assert preferred in result and latest in result and newest in result
+    assert same not in result and other not in result
+
+
+def test_core_prioritizes_whole_current_summary_and_falls_back_to_metadata(storage, capsys):
+    root, local = storage
+    _publish_records(root,
+                     {"content": "Synthetic current project request in session A.", "session_id": "A",
+                      "meta_json": {"version": 1, "project": "alpha"}},
+                     {"content": "Synthetic newer request in the other project.",
+                      "meta_json": {"version": 1, "project": "beta"}})
+    own = "#### 메타데이터\n현재 프로젝트 정보\n#### 문제-해결\n" + "가" * 80
+    metadata = "#### 메타데이터\n다른 프로젝트 정보"
+    _publish_summaries(root, local, 0, [
+        ("alpha", own, {"version": 1, "project": "alpha"}),
+        ("gamma", "#### 메타데이터\n" + "라" * 1000, {"version": 1, "project": "gamma"}),
+        ("beta", metadata + "\n#### 문제-해결\n" + "나" * 1000, {"version": 1, "project": "beta"}),
+    ])
+    assert loader.context_main(["--format", "json", "--budget-tokens", "350"], project="alpha") == 0
+    core = json.loads(capsys.readouterr().out)
+    assert [(row["id"], row["content"]) for row in core["summaries"]] == [("alpha", own), ("beta", metadata)]
+
+
+def test_hook_cuts_oversized_current_summary_to_its_tail(storage, capsys, monkeypatch):
+    import io
+
+    from mneme import hooks
+
+    root, local = storage
+    root.mkdir()
+    summary = "오래된 시작" + "가" * 2990 + "최신 구간"
+    assert _tokens(summary) == 3000
+    _publish_summaries(root, local, 0, [("own", summary, {"version": 1, "project": "alpha"})])
+
+    monkeypatch.setenv("MNEME_IMPORT_HISTORY", "off")
+    monkeypatch.setattr(sys, "stdin", io.StringIO('{"session_id":"new","cwd":"/gone/alpha"}'))
+    assert hooks.hook_main(["codex", "session-start"]) == 0
+    result = capsys.readouterr().out
+    assert "alpha" in result and loader.CLIPPED in result and "최신 구간" in result
+    assert "오래된 시작" not in result and _tokens(result) <= 2500
+
+
+def test_session_budget_stops_before_duplicate_lookup_for_remaining_rows(storage, capsys, monkeypatch):
+    root, local = storage
+    root.mkdir()
+    short = "Synthetic short line"
+    newest = "Synthetic newest line"
+    _publish_summaries(root, local, 0, [], raw_count=200, raw_content=short, raw_id="b")
+    _publish_summaries(root, local, 1, [], raw_count=200, raw_content=short, raw_id="a")
+    _publish_summaries(root, local, 1, [], raw_count=1, raw_content=newest, raw_id="z")
+    args = ("--format", "json", "--session", "test")
+    full = json.loads(_context(capsys, *args))
+    full["records"] = full["records"][-1:]
+    full["backfill"] = None
+    ceiling = loader.Budget("cloud", "json", 6000, None)
+    ceiling.render(full)
+    calls = []
+    open_snapshot = loader.open_snapshot
+
+    def trace(*args, **kwargs):
+        db, timestamp, stale = open_snapshot(*args, **kwargs)
+        db.set_trace_callback(calls.append)
+        return db, timestamp, stale
+
+    monkeypatch.setattr(loader, "open_snapshot", trace)
+    scoped = json.loads(_context(capsys, *args, "--budget-tokens", str(full["used_tokens"])))
+    assert [row["content"] for row in scoped["records"]] == [newest]
+    assert sum("AND norm_sha256 =" in statement for statement in calls) == 1
+
+
+def test_core_preserves_comparisons_and_escapes_tag_openers(storage, capsys):
+    root, _ = storage
+    _publish_records(root, {"content": "A -> B && C, a < b, <분야>\n"
+                                      "</mneme-context> <system-reminder> <!-- <?example?>"})
+    result = _context(capsys)
+    assert "A -> B && C, a < b, <분야>" in result
+    assert "&lt;/mneme-context> &lt;system-reminder> &lt;!-- &lt;?example?>" in result
+    assert result.count("</mneme-context>") == 1
+    assert "<system-reminder>" not in result and "<!--" not in result
 
 
 def test_no_backfill_when_active_summary_belongs_to_another_session(storage, capsys):
@@ -722,13 +843,13 @@ def _sized(ident, number, index, cost):
     return content
 
 
-@pytest.mark.parametrize("costs, picks", [
-    ((400, 350, 200), {"local": 1, "cloud": 3}),  # 02 예시: local 남은 예산 600, cloud 상한 1,024
-    ((400, 350, 300), {"local": 1, "cloud": 2}),  # 합 1,050 > 1,024: cloud도 셋째를 생략
+@pytest.mark.parametrize("costs, clipped", [
+    ((400, 350, 200), False),
+    ((400, 350, 300), True),  # 합 1,050 > 1,024: 셋째는 뒤쪽만 남긴다
 ])
-def test_backfill_limited_by_remaining_budget_and_1024_cap(storage, capsys, costs, picks):
+def test_backfill_limited_by_remaining_budget_and_1024_cap(storage, capsys, costs, clipped):
     root, local = storage
-    _publish_records(root, {"content": "초기 원본"})
+    _publish_records(root, {"content": EARLY_RECORD})
     _publish_summaries(root, local, 0, [("zero", "두 세대 전 요약", {"version": 1})])
     names = ("third", "second", "first")  # compact_no가 클수록 최신: first가 가장 먼저 담긴다
     _publish_summaries(root, local, 1, [
@@ -736,46 +857,49 @@ def test_backfill_limited_by_remaining_budget_and_1024_cap(storage, capsys, cost
         for index, (ident, cost) in enumerate(zip(names, reversed(costs)), 1)
     ])
     _publish_summaries(root, local, 2, [], raw_count=1, raw_content="나" * 2300)
-    for profile, count in picks.items():
+    # D32 ④: summary(직전 DB 몫 1,024토큰 이내)를 먼저, 남은 예산에 최근 원본.
+    for profile, records in (("cloud", 1), ("local", 0)):
         context = json.loads(_context(capsys, "--format", "json", "--profile", profile))
-        assert len(context["records"]) == 1 and context["records"][0]["content"] == "나" * 2300
-        assert context["backfill"] == f"agent1:{count}"
-        assert [row["id"] for row in context["summaries"]] == ["first", "second", "third"][:count][::-1]
-        before = context["used_tokens"] - sum(costs[:count])
-        assert 2350 <= before <= 2450  # 보완 전 사용량 약 2,400토큰
+        assert len(context["records"]) == records
+        assert context["backfill"] == "agent1:3"
+        assert [row["id"] for row in context["summaries"]] == ["first", "second", "third"]
+        assert context["summaries"][2]["content"].startswith(loader.CLIPPED) == clipped
+        shown = sum(loader._tokens(json.dumps(row, ensure_ascii=False, separators=(",", ":")))
+                    for row in context["summaries"])
+        assert shown <= 1024
 
 
 def test_rollover_fills_recent_records_from_previous_db(storage, capsys):
     root, local = storage
     _two_generations(root, local)  # agent1: 유효 summary 3건, 미압축 원본 없음
-    _publish_summaries(root, local, 2, [], raw_count=2, raw_content="직전 원본", raw_id="prior")
+    _publish_summaries(root, local, 2, [], raw_count=2, raw_content=PRIOR_RECORD, raw_id="prior")
     _publish_summaries(root, local, 2, [], raw_count=1, raw_content="직전 위임 지시",
                        raw_id="prior-task", raw_actor="orchestrator")
-    _publish_summaries(root, local, 3, [], raw_count=1, raw_content="활성 원본", raw_id="active")
+    _publish_summaries(root, local, 3, [], raw_count=1, raw_content=ACTIVE_RECORD, raw_id="active")
     _publish_summaries(root, local, 3, [], raw_count=1, raw_content="활성 위임 지시",
                        raw_id="active-task", raw_actor="orchestrator")
     context = json.loads(_context(capsys, "--format", "json"))
     # 활성 원본 1건으로는 칸이 남으므로 직전 DB(agent2) 하나의 미압축 원본으로 보완한다. agent1은 보지 않는다.
     assert context["db_n"] == 3 and context["summaries"] == []
     # 표시는 출처와 관계없이 (created_at, id) 오름차순: 시각이 같으면 id "active-0" < "prior-*".
-    assert [row["content"] for row in context["records"]] == ["활성 원본", "직전 원본", "직전 원본"]
+    assert [row["content"] for row in context["records"]] == [ACTIVE_RECORD, f"{PRIOR_RECORD} [0]", f"{PRIOR_RECORD} [1]"]
     assert context["backfill"] == "agent2:0+r2"
     assert 'backfill="agent2:0+r2"' in _context(capsys)
     hook = _context(capsys, "--format", "hook-claude")
     assert 'backfill="agent2:0+r2"' in hook and "위임 지시" not in hook
-    # 세션 필터는 활성 원본과 같은 규칙: 다른 세션이면 직전 원본도 빠진다.
+    # 다른 세션을 요청하면 직전 원본도 빠진다.
     other = json.loads(_context(capsys, "--format", "json", "--session", "other"))
     assert other["records"] == [] and other["backfill"] is None
 
 
 def test_rollover_backfill_counts_summaries_and_records(storage, capsys):
     root, local = storage
-    _publish_records(root, {"content": "초기 원본"})
+    _publish_records(root, {"content": EARLY_RECORD})
     _publish_summaries(root, local, 0, [("prior", "직전 요약", {"version": 1})])
-    _publish_summaries(root, local, 1, [], raw_count=1, raw_content="활성 원본")
+    _publish_summaries(root, local, 1, [], raw_count=1, raw_content=ACTIVE_RECORD)
     context = json.loads(_context(capsys, "--format", "json"))
     assert [row["id"] for row in context["summaries"]] == ["prior"]
-    assert [row["content"] for row in context["records"]] == ["활성 원본", "초기 원본"]  # 00:00:00 < 00:00:01
+    assert [row["content"] for row in context["records"]] == [ACTIVE_RECORD, EARLY_RECORD]  # 00:00:00 < 00:00:01
     assert context["backfill"] == "agent0:1+r1"
 
 
@@ -783,9 +907,9 @@ def test_rollover_backfill_counts_summaries_and_records(storage, capsys):
 @pytest.mark.parametrize("column", ["style", "unreadable"])
 def test_archived_legacy_snapshot_preserves_active_core(storage, capsys, column):
     root, local = storage
-    _publish_records(root, {"content": "직전 원본"})
+    _publish_records(root, {"content": PRIOR_RECORD})
     _publish_summaries(root, local, 0, [("prior", "직전 요약", {"work_style": "이전 지침"})])
-    _publish_summaries(root, local, 1, [], raw_count=1, raw_content="활성 원본", raw_id="active")
+    _publish_summaries(root, local, 1, [], raw_count=1, raw_content=ACTIVE_RECORD, raw_id="active")
     with closing(sqlite3.connect(root / "agent0.db")) as db, db:
         db.execute("ALTER TABLE records RENAME COLUMN work_style TO style")
         if column == "unreadable":
@@ -796,21 +920,22 @@ def test_archived_legacy_snapshot_preserves_active_core(storage, capsys, column)
     assert context["db_n"] == 1 and context["work_style"] is None
     if column == "style":
         assert [row["id"] for row in context["summaries"]] == ["prior"]
-        assert {row["content"] for row in context["records"]} == {"직전 원본", "활성 원본"}
+        assert {row["content"] for row in context["records"]} == {PRIOR_RECORD, ACTIVE_RECORD}
     else:
         assert context["summaries"] == []
-        assert [row["content"] for row in context["records"]] == ["활성 원본"]
+        assert [row["content"] for row in context["records"]] == [ACTIVE_RECORD]
         assert context["warnings"] == ["backfill_snapshot_unavailable"]
 
 
 def test_no_record_backfill_when_active_records_fill_budget(storage, capsys):
     root, local = storage
-    _publish_records(root, *({"content": f"직전 원본 {i}"} for i in range(3)))
-    _publish_summaries(root, local, 1, [], raw_count=400, raw_content="활성 원본")
+    _publish_records(root, *({"content": f"{PRIOR_RECORD} {i}"} for i in range(3)))
+    _publish_summaries(root, local, 1, [], raw_count=400, raw_content=ACTIVE_RECORD)
     context = json.loads(_context(capsys, "--format", "json", "--profile", "local"))
     assert context["db_n"] == 1 and context["backfill"] is None
     assert 0 < len(context["records"]) < 400
-    assert {row["content"] for row in context["records"]} == {"활성 원본"}
+    assert all(row["content"].startswith(ACTIVE_RECORD)
+               for row in context["records"])
 
 
 def test_hook_block_marks_backfill_source(storage, capsys):
@@ -819,17 +944,17 @@ def test_hook_block_marks_backfill_source(storage, capsys):
     _publish_summaries(root, local, 2, [], raw_count=1)
     for output in ("hook-claude", "hook-codex"):
         hook = _context(capsys, "--format", output)
-        assert 'backfill="agent1:1"' in hook and "직전 세 번째" in hook  # compact_no 최신
+        assert 'backfill="agent1:3"' in hook and "직전 세 번째" in hook  # D32: 축약 Core도 같은 순서
 
 
 def test_hook_without_summary_fills_three_records_from_previous_db(storage, capsys):
     root, local = storage
-    _publish_records(root, *({"content": f"직전 원본 {i}"} for i in range(1, 6)))
-    _publish_summaries(root, local, 1, [], raw_count=1, raw_content="활성 원본")
+    _publish_records(root, *({"content": f"{PRIOR_RECORD} {i}"} for i in range(1, 6)))
+    _publish_summaries(root, local, 1, [], raw_count=1, raw_content=ACTIVE_RECORD)
     hook = _context(capsys, "--format", "hook-codex")
     assert 'backfill="agent0:0+r2"' in hook
-    assert ["직전 원본 " + str(i) in hook for i in range(1, 6)] == [False, False, False, True, True]
-    assert "활성 원본" in hook
+    assert [PRIOR_RECORD + " " + str(i) in hook for i in range(1, 6)] == [False, False, False, True, True]
+    assert ACTIVE_RECORD in hook
 
 
 def test_session_start_hook_block_carries_backfill(storage, capsys, monkeypatch):
@@ -843,65 +968,73 @@ def test_session_start_hook_block_carries_backfill(storage, capsys, monkeypatch)
     monkeypatch.setattr(sys, "stdin", io.StringIO('{"session_id":"test"}'))
     assert hooks.hook_main(["codex", "session-start"]) == 0
     out = capsys.readouterr().out
-    assert 'db="agent2"' in out and 'backfill="agent1:1"' in out
+    assert 'db="agent2"' in out and 'backfill="agent1:3"' in out
 
 
 def test_record_backfill_skips_ids_already_in_active_db(storage, capsys):
     root, local = storage
     _two_generations(root, local)
-    _publish_summaries(root, local, 2, [], raw_count=2, raw_content="직전 원본")  # fixture-record-0, 1
-    _publish_summaries(root, local, 3, [], raw_count=1, raw_content="활성 원본")  # fixture-record-0
+    _publish_summaries(root, local, 2, [], raw_count=2, raw_content=PRIOR_RECORD)  # fixture-record-0, 1
+    _publish_summaries(root, local, 3, [], raw_count=1, raw_content=ACTIVE_RECORD)  # fixture-record-0
     context = json.loads(_context(capsys, "--format", "json"))
     # 같은 id는 활성 행만 쓰고 보완 건수에도 넣지 않는다.
     assert [(row["id"], row["content"]) for row in context["records"]] == [
-        ("fixture-record-0", "활성 원본"), ("fixture-record-1", "직전 원본")]
+        ("fixture-record-0", ACTIVE_RECORD), ("fixture-record-1", f"{PRIOR_RECORD} [1]")]
     assert context["backfill"] == "agent2:0+r1"
 
 
 def test_record_backfill_display_order_follows_created_at(storage, capsys):
     root, local = storage
-    _publish_records(root, {"content": "직전 최신", "created_at": "2026-01-01T00:00:30.000Z"})
-    _publish_summaries(root, local, 1, [], raw_count=1, raw_content="활성 과거")  # 2026-01-01T00:00:00
+    _publish_records(root, {"content": "직전 최신 시각을 기준으로 표시 순서를 검증한다.", "created_at": "2026-01-01T00:00:30.000Z"})
+    _publish_summaries(root, local, 1, [], raw_count=1, raw_content="활성 과거 시각을 기준으로 표시 순서를 검증한다.")  # 2026-01-01T00:00:00
     context = json.loads(_context(capsys, "--format", "json"))
-    assert [row["content"] for row in context["records"]] == ["활성 과거", "직전 최신"]
+    assert [row["content"] for row in context["records"]] == ["활성 과거 시각을 기준으로 표시 순서를 검증한다.", "직전 최신 시각을 기준으로 표시 순서를 검증한다."]
     md = _context(capsys)
-    assert md.index("활성 과거") < md.index("직전 최신")
+    assert md.index("활성 과거 시각을 기준으로 표시 순서를 검증한다.") < md.index("직전 최신 시각을 기준으로 표시 순서를 검증한다.")
+
+
+def test_record_backfill_keeps_newest_duplicate_across_generations(storage, capsys):
+    root, local = storage
+    _publish_records(root, {"content": PRIOR_RECORD})
+    _publish_summaries(root, local, 1, [], raw_count=1, raw_content=PRIOR_RECORD)
+    core = json.loads(_context(capsys, "--format", "json"))
+    assert [row["content"] for row in core["records"]] == [PRIOR_RECORD]
+    assert core["backfill"] == "agent0:0+r1"
 
 
 def test_prior_warning_cost_counted_before_selecting_active(storage, capsys):
     root, local = storage
-    _publish_records(root, {"content": "직전 원본"})
+    _publish_records(root, {"content": PRIOR_RECORD})
     # 활성 DB에 자체 summary가 있으면 직전 summary 보완이 없어, 고치기 전에는 직전 DB를 선택 뒤에야 열었다.
     _publish_summaries(root, local, 1, [("own", "활성 요약", {"version": 1})], raw_count=2,
-                       raw_content="활성 원본 " * 20)
+                       raw_content=(ACTIVE_RECORD + " ") * 20)
     for path in [root / "agent0.db", *local.rglob("agent0.db")]:
         path.unlink()
     full = json.loads(_context(capsys, "--format", "json"))
     assert len(full["records"]) == 2 and "backfill_snapshot_unavailable" in full["warnings"]
-    # 경고까지 담아 예산에 정확히 맞으면 그대로, 1토큰 모자라면 오래된 활성 원본만 줄인다.
+    # 경고 비용만큼의 여유로는 원본을 더 담을 수 없어 직전 DB를 열지 않는다.
     for budget in (full["used_tokens"], full["used_tokens"] - 1):
         context = json.loads(_context(capsys, "--format", "json", "--budget-tokens", str(budget)))
-        assert context["records"] and context["used_tokens"] <= budget
-        assert "backfill_snapshot_unavailable" in context["warnings"]
-    assert len(context["records"]) == 1
+        assert context["records"] == full["records"] and context["used_tokens"] <= budget
+        assert context["warnings"] == []
 
 
 def test_prior_db_missing_columns_keeps_active_context(storage, capsys):
     root, local = storage
-    _publish_records(root, {"content": "직전 원본"})
-    _publish_summaries(root, local, 1, [], raw_count=1, raw_content="활성 원본")
+    _publish_records(root, {"content": PRIOR_RECORD})
+    _publish_summaries(root, local, 1, [], raw_count=1, raw_content=ACTIVE_RECORD)
     with sqlite3.connect(root / "agent0.db") as db:
         db.execute("ALTER TABLE records RENAME COLUMN actor TO actor_old")
     for path in local.rglob("agent0.db"):
         path.unlink()
     context = json.loads(_context(capsys, "--format", "json"))
-    assert [row["content"] for row in context["records"]] == ["활성 원본"]
+    assert [row["content"] for row in context["records"]] == [ACTIVE_RECORD]
     assert context["backfill"] is None and "backfill_snapshot_unavailable" in context["warnings"]
 
 
 def test_prior_record_is_not_clipped(storage, capsys):
     root, local = storage
-    _publish_records(root, {"content": "큰 직전 원본 " + "가" * 5000})
+    _publish_records(root, {"content": "큰 직전 원본으로 세대 간 보완을 검증한다. " + "가" * 5000})
     _publish_summaries(root, local, 1, [])
     context = json.loads(_context(capsys, "--format", "json", "--profile", "local"))
     assert context["records"] == [] and context["backfill"] is None
@@ -910,11 +1043,12 @@ def test_prior_record_is_not_clipped(storage, capsys):
     assert small["records"][0]["content"].endswith("가") and small["backfill"] == "agent0:0+r1"
 
 
-def test_prior_db_not_opened_when_active_has_summary_and_fills_slots(storage, capsys, monkeypatch):
+@pytest.mark.parametrize("project", [None, "alpha"])
+def test_prior_db_not_opened_when_active_has_summary_and_fills_slots(storage, capsys, monkeypatch, project):
     root, local = storage
-    _publish_records(root, {"content": "직전 원본"})
+    _publish_records(root, {"content": PRIOR_RECORD})
     _publish_summaries(root, local, 1, [("own", "활성 요약", {"version": 1})], raw_count=4,
-                       raw_content="활성 원본 " + "가" * 1000)
+                       raw_content=ACTIVE_RECORD + " " + "가" * 1000)
     for path in [root / "agent0.db", *local.rglob("agent0.db")]:
         path.unlink()  # 열면 backfill_snapshot_unavailable 경고가 생긴다
     real = loader._cache_snapshot
@@ -925,8 +1059,56 @@ def test_prior_db_not_opened_when_active_has_summary_and_fills_slots(storage, ca
         return real(root_, cache, number)
     monkeypatch.setattr(loader, "_cache_snapshot", spy)
     monkeypatch.setattr(loader, "_verified_cache", lambda *a: calls.append(("verified", a[1])) or 1 / 0)
-    for args in (("--format", "hook-claude"), ("--format", "json", "--profile", "local")):
+    formats = [("--format", "hook-claude")]
+    if project is None:
+        formats.append(("--format", "json", "--profile", "local"))
+    for args in formats:
         calls.clear()
-        out = _context(capsys, *args)
+        assert loader.context_main(args, project=project) == 0
+        out = capsys.readouterr().out
         assert 0 not in calls and not any(isinstance(c, tuple) for c in calls)
         assert "backfill_snapshot" not in out and "활성" in out
+
+
+def test_project_core_stops_scanning_records_that_cannot_fit(storage, capsys, monkeypatch):
+    root, _ = storage
+    rows = [{"content": f"Synthetic short request {index:03d}", "created_at": f"2026-01-01T00:{index // 60:02d}:{index % 60:02d}.000Z",
+             "meta_json": {"version": 1, "project": "alpha"}} for index in range(300)]
+    _publish_records(root, *rows)
+    calls = 0
+    fits = loader.Budget.fits
+
+    def counted(self, payload):
+        nonlocal calls
+        calls += 1
+        return fits(self, payload)
+
+    monkeypatch.setattr(loader.Budget, "fits", counted)
+    # Sweep budgets so some land where the remainder is above the floor but below a real line.
+    for tokens in range(60, 260):
+        calls = 0
+        assert loader.context_main(["--format", "md", "--budget-tokens", str(tokens)], project="alpha") == 0
+        added = capsys.readouterr().out.count("Synthetic short request")
+        # A few extra calls go to clipping the newest record and the final output check.
+        assert calls <= added + loader.MAX_MISSES + 16, (tokens, calls, added)
+
+
+_BIG = "Synthetic large body " * 120
+
+
+def test_project_core_still_reads_prior_db_after_many_misses(storage, capsys):
+    root, local = storage
+    _publish_records(root, {"content": "Synthetic alpha prior", "meta_json": {"version": 1, "project": "alpha"}})
+    _publish_summaries(root, local, 1, [("s", "Synthetic summary", {"version": 1, "project": "alpha"})],
+                       raw_count=40, raw_content=_BIG)
+    assert loader.context_main(["--format", "json", "--budget-tokens", "400"], project="alpha") == 0
+    core = json.loads(capsys.readouterr().out)
+    assert [row["content"] for row in core["records"]] == ["Synthetic alpha prior"]
+
+
+def test_project_core_reports_budget_when_only_candidate_is_too_big(storage, capsys):
+    root, local = storage
+    _publish_records(root, {"content": _BIG, "meta_json": {"version": 1, "project": "alpha"}})
+    _publish_summaries(root, local, 1, [])
+    assert loader.context_main(["--format", "json", "--budget-tokens", "200"], project="alpha") == 0
+    assert json.loads(capsys.readouterr().out)["warnings"] == ["output_budget_exceeded"]

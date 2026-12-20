@@ -35,6 +35,10 @@ else:
     local_lock = _standalone_lock
 
 
+def local_lock_busy(error: OSError) -> bool:
+    return error.errno in (errno.EAGAIN, errno.EWOULDBLOCK) or (os.name == "nt" and error.errno == errno.EACCES)
+
+
 @contextmanager
 def wait_local_lock(path: Path, timeout: float | None):
     """Retry only acquisition so failures inside the lock propagate."""
@@ -44,11 +48,8 @@ def wait_local_lock(path: Path, timeout: float | None):
             try:
                 stack.enter_context(local_lock(path))
             except OSError as error:
-                contention = error.errno in (errno.EAGAIN, errno.EWOULDBLOCK)
-                if os.name == "nt":
-                    contention |= error.errno == errno.EACCES
                 remaining = 0.05 if deadline is None else deadline - time.monotonic()
-                if not contention or remaining <= 0:
+                if not local_lock_busy(error) or remaining <= 0:
                     raise
                 time.sleep(min(0.05, remaining))
             else:
@@ -62,6 +63,20 @@ def can_take_over(now: float, heartbeat: float, ttl: float) -> bool:
 
 def lease_priority(epoch: int, device_id: str) -> tuple[int, str]:
     return -epoch, device_id
+
+
+def periodic_check(check):
+    """Check during a long scan without reading the lease file for every line."""
+    next_check = time.monotonic() + 1
+
+    def checkpoint():
+        nonlocal next_check
+        now = time.monotonic()
+        if now >= next_check:
+            check()
+            next_check = now + 1
+
+    return checkpoint
 
 
 def write_json(path: Path, value: dict) -> None:

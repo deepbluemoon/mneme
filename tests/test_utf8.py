@@ -3,7 +3,7 @@ import os
 import subprocess
 import sys
 
-TEXT = "한글 프롬프트 시험입니다"
+TEXT = "한글 프롬프트가 UTF-8로 올바르게 전달되는지 확인한다."
 
 
 def _run(args, env, stdin=None):

@@ -2,18 +2,18 @@
 import io
 import json
 import os
-import re
 import signal
 import sqlite3
 import subprocess
 import sys
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import contextmanager, nullcontext, redirect_stderr, redirect_stdout
 
-from .capture import Parser, capture_disabled, record, request_ingest
+from . import inbox
+from .capture import ORCHESTRATOR_MARKER, Parser, capture_disabled, prepare_record, request_ingest
 from .cli import child_command
 from .envelope import UUID7, json_object, make_envelope, session_id
 from .home import local_dir
-from .injected import PREFIXES
+from .injected import CODEX_INPUT_PREFIXES, PREFIXES
 from .project import project_metadata
 from .signals import codex_home, signals, threads
 
@@ -23,9 +23,10 @@ EVENTS = {
     "user-prompt-submit": "UserPromptSubmit",
     "pre-tool-use": "PreToolUse",
 }
-_ORCHESTRATOR = re.compile(r"\[mneme:orchestrator (" + UUID7.pattern + r")\]")
 _SLASH_COMMANDS = {"/clear", "/compact", "/hooks", "/help", "/status", "/exit"}
 DEADLINE = {"session-start": 3, "user-prompt-submit": 1, "pre-tool-use": 1}
+PREPARE_DEADLINE = 3
+INBOX_LOCK_TIMEOUT = 0.8
 SESSION_MAINTENANCE = (
     'if [ "${MNEME_CAPTURE:-}" != off ]; then '
     'mneme import --all --incremental; mneme ingest --once; mneme compact --auto; fi'
@@ -50,7 +51,7 @@ def _log(event: str | None, code: str, ident: str | None = None) -> None:
         pass
 
 
-def _adapt(args, state: dict) -> None:
+def _adapt(args) -> dict | None:
     stream = getattr(sys.stdin, "buffer", sys.stdin)
     raw = stream.read(524289)
     if len(raw) > 524288:
@@ -72,12 +73,19 @@ def _adapt(args, state: dict) -> None:
         fmt = "hook-claude" if claude else "hook-codex"
         notice = session_history_notice()
         options = ["--format", fmt]
+        if payload.get("source") == "compact":
+            options.append("--no-core-hint")  # after compaction keep abbreviated Core only
         if notice:
             options.extend(("--max-chars", str(10_000 - _utf16_units(notice))) if claude
                            else ("--budget-tokens", str(2_500 - _tokens(notice))))
         output = io.StringIO()
+        current = payload.get("session_id")
+        workspace = project_metadata(payload.get("cwd"))
+        requesting_session = session_id(CHANNELS[args.channel], current) if (
+            not workspace and isinstance(current, str) and current
+        ) else None
         with redirect_stdout(output):
-            status = context_main(options)
+            status = context_main(options, project=workspace.get("project"), requesting_session=requesting_session)
         if status == 0:
             write_session_context(output.getvalue(), notice=notice)
         else:
@@ -89,7 +97,7 @@ def _adapt(args, state: dict) -> None:
         return
     if args.channel == "codex":
         try:
-            thread = threads(codex_home(), value).get(value, {})
+            thread = threads(codex_home(), value, timeout=0.3).get(value, {})
             payload = {**thread, **payload}
             if "source" in thread:
                 payload["source"] = thread["source"]
@@ -118,30 +126,39 @@ def _adapt(args, state: dict) -> None:
 
     if not isinstance(prompt, str) or not prompt.strip() or prompt.strip() in _SLASH_COMMANDS:
         return
-    if args.event == "user-prompt-submit" and prompt.lstrip().startswith(PREFIXES[CHANNELS[args.channel]]):
-        return
-    if prompt.startswith("#nomneme") or _ORCHESTRATOR.fullmatch(prompt.split("\n", 1)[0].rstrip("\r")):
+    if args.event == "user-prompt-submit":
+        prefixes = CODEX_INPUT_PREFIXES if args.channel == "codex" else PREFIXES[CHANNELS[args.channel]]
+        if prompt.lstrip().startswith(prefixes):
+            return
+    if prompt.startswith("#nomneme") or ORCHESTRATOR_MARKER.match(prompt):
         return
     keys = ("permission_mode", "agent_type") if args.channel == "claude-code" else ()
     agent.update({key: payload[key] for key in keys if isinstance(payload.get(key), str)})
-    envelope = make_envelope(prompt, source=args.source, actor=actor,
-                             session=session_id(CHANNELS[args.channel], value),
-                             meta={"version": 1, "agent": agent, **project_metadata(cwd)})
-    state["id"] = envelope["id"]
-    status = record(envelope)
-    if status == "queued":
-        _log(args.event, "inbox_queued", envelope["id"])
-    elif status == "accepted":
-        request_ingest()
+    return make_envelope(prompt, source=args.source, actor=actor,
+                         session=session_id(CHANNELS[args.channel], value),
+                         meta={"version": 1, "agent": agent, **project_metadata(cwd)})
 
 
 def _timed_out(*_):
     raise HookDeadline
 
 
-def _run_hook(argv, *, set_alarm: bool) -> int:
+@contextmanager
+def _alarm(seconds):
+    previous = signal.signal(signal.SIGALRM, _timed_out)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+def _run_hook(argv, *, set_alarm: bool, use_workers: bool = False, prepare_only: bool = False) -> int:
+    if capture_disabled():
+        return 0
     event = _event(argv)
-    state = {}
+    ident = None
     try:
         with redirect_stderr(io.StringIO()):
             parser = Parser(prog="mneme hook", add_help=False)
@@ -149,23 +166,52 @@ def _run_hook(argv, *, set_alarm: bool) -> int:
             parser.add_argument("event", choices=EVENTS)
             parser.add_argument("--source", choices=("cli", "app"), default="cli")
             args = parser.parse_args(argv)
-            if set_alarm:
-                previous = signal.signal(signal.SIGALRM, _timed_out)
-                signal.setitimer(signal.ITIMER_REAL, DEADLINE[args.event])
-                try:
-                    _adapt(args, state)
-                finally:
-                    signal.setitimer(signal.ITIMER_REAL, 0)
-                    signal.signal(signal.SIGALRM, previous)
+            if args.event == "session-start":
+                with _alarm(DEADLINE[args.event]) if set_alarm else nullcontext():
+                    _adapt(args)
+                return 0
+            if use_workers:
+                result = subprocess.run(child_command("mneme.hooks", "prepare", *argv),
+                                        timeout=PREPARE_DEADLINE, stdout=subprocess.PIPE,
+                                        stderr=subprocess.DEVNULL, check=True)
+                envelope = json_object(result.stdout) if result.stdout else None
             else:
-                _adapt(args, state)
-    except HookDeadline:
-        _log(event, "deadline", state.get("id"))
+                with _alarm(PREPARE_DEADLINE) if set_alarm else nullcontext():
+                    envelope = _adapt(args)
+                    if envelope is not None:
+                        envelope = prepare_record(envelope)
+            if envelope is None:
+                return 0
+            if prepare_only:
+                print(json.dumps(envelope))
+                return 0
+            ident = envelope["id"]
+            try:
+                pending = inbox.enqueue(envelope)
+            except OSError:
+                _log(event, "queue_failed", ident)
+                return 0
+            if use_workers:
+                result = subprocess.run(child_command("mneme.hooks", "drain", ident),
+                                        timeout=DEADLINE[args.event], stdin=subprocess.DEVNULL,
+                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+                queued = result.returncode == 3
+                if not queued:
+                    result.check_returncode()
+            else:
+                with _alarm(DEADLINE[args.event]) if set_alarm else nullcontext():
+                    queued = inbox.flush(pending, lock_timeout=INBOX_LOCK_TIMEOUT) == "queued"
+            if queued:
+                _log(event, "inbox_queued", ident)
+            else:
+                request_ingest()
+    except (HookDeadline, subprocess.TimeoutExpired):
+        _log(event, "deadline", ident)
     except (ValueError, KeyError, RecursionError, SystemExit):
-        _log(event, "invalid_input", state.get("id"))
+        _log(event, "invalid_input", ident)
     except Exception:
         # Capture errors can contain raw input or a sensitive path.
-        _log(event, "hook_failed", state.get("id"))
+        _log(event, "hook_failed", ident)
     return 0
 
 
@@ -176,20 +222,33 @@ def _event(argv) -> str | None:
 def hook_main(argv) -> int:
     if argv[:2] == ["cursor", "user-prompt-submit"]:
         print('{"continue":true}')
-    if capture_disabled():
-        return 0
     if hasattr(signal, "setitimer"):
         return _run_hook(argv, set_alarm=True)
     event = _event(argv)
+    if event != "session-start":
+        return _run_hook(argv, set_alarm=False, use_workers=True)
+    if capture_disabled():
+        return 0
     try:
-        # Windows has no SIGALRM. Run the adapter with the same deadline.
+        # Windows uses timed subprocesses in place of SIGALRM.
         subprocess.run(child_command("mneme.hooks", *argv),
-                       timeout=DEADLINE.get(event, 1), stderr=subprocess.DEVNULL, check=False)
+                       timeout=DEADLINE[event], stderr=subprocess.DEVNULL, check=False)
     except subprocess.TimeoutExpired:
         _log(event, "deadline")
     except OSError:
         _log(event, "hook_failed")
     return 0
+
+
+def hook_worker(argv) -> int:
+    if argv[:1] == ["prepare"]:
+        return _run_hook(argv[1:], set_alarm=False, prepare_only=True)
+    if argv[:1] == ["drain"]:
+        if len(argv) != 2 or UUID7.fullmatch(argv[1]) is None:
+            return 1
+        pending = local_dir() / "queue" / f"{argv[1]}.json"
+        return 3 if inbox.flush(pending, lock_timeout=INBOX_LOCK_TIMEOUT) == "queued" else 0
+    return _run_hook(argv, set_alarm=False)
 
 
 def install_main(argv) -> int:
@@ -246,4 +305,4 @@ if __name__ == "__main__":
     from .cli import utf8_stdio
 
     utf8_stdio()  # Windows runs hooks in this child process (no SIGALRM)
-    sys.exit(_run_hook(sys.argv[1:], set_alarm=False))
+    sys.exit(hook_worker(sys.argv[1:]))

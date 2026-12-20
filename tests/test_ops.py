@@ -1,8 +1,8 @@
 import json
 import sqlite3
 import sys
-import time
 from contextlib import closing
+from types import SimpleNamespace
 
 import pytest
 
@@ -15,7 +15,7 @@ FAKE = r'''
 import json, sys
 prompt = sys.stdin.read()
 print(json.dumps({"summary": "결론 먼저.", "work_style": "짧게."}, ensure_ascii=False)
-      if prompt.startswith("[mneme-compact:final]") else "부분")
+      if prompt.startswith(("[mneme-compact:final]", "[mneme-compact:style]")) else "부분")
 '''
 
 
@@ -403,16 +403,19 @@ def test_apply_keeps_lease_alive_across_long_replay(storage, capsys, monkeypatch
     _history(root, capsys)
     with closing(sqlite3.connect(local / "agent1.db")) as db, db:
         db.execute("DELETE FROM records")
-    real_acquire, real_open = ops.lock.acquire, ops.store.open_work_db
-    monkeypatch.setattr(ops.lock, "acquire", lambda *a, **k: real_acquire(*a, **{**k, "ttl": 1.0}))
+    now = 1000.0
+    real_open = ops.store.open_work_db
 
     def slow_open(*args, **kwargs):
-        if "init" in kwargs:  # replay의 DB 단위 하나가 ttl 절반을 넘게 걸린다
-            time.sleep(0.6)
+        nonlocal now
+        if "init" in kwargs:
+            now += 36
         return real_open(*args, **kwargs)
+    monkeypatch.setattr(ops.lock, "time", SimpleNamespace(time=lambda: now, monotonic=lambda: now))
     monkeypatch.setattr(ops.store, "open_work_db", slow_open)
-    code, out = _run(capsys, "rebuild", "--apply")  # DB 2개 재생 1.2초 > ttl 1초
+    code, out = _run(capsys, "rebuild", "--apply")
     assert code == 0 and out["applied"]
+    assert now == 1072  # Two DBs take longer than the 60-second TTL.
 
 
 def _shrink_archive(root, local):

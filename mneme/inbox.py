@@ -1,12 +1,18 @@
 """Durable local queue and append-only inbox (D15, D17)."""
 import hashlib
 import os
+import stat
+import time
+from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 
 from .device import atomic_write, device_id, local_lock, sync_dir
 from .envelope import MAX_LINE, UUID7, encode
 from .home import home, local_dir
+from .lock import wait_local_lock
+
+QUEUE_TEMP_MAX_AGE = 3600
 
 
 def quarantine(local: Path, path: str, number: int, raw: bytes, *, reason=None):
@@ -45,6 +51,10 @@ def _append(path: Path, line: bytes) -> None:
 
 def append(envelope: dict) -> str:
     """Queue a validated, redacted envelope, then try to drain the queue."""
+    return flush(enqueue(envelope))
+
+
+def enqueue(envelope: dict) -> Path:
     root = local_dir()
     queue = root / "queue"
     ident = envelope["id"]
@@ -59,8 +69,28 @@ def append(envelope: dict) -> str:
         else:
             atomic_write(pending, line)
         sync_dir(root)
+    return pending
+
+
+def _clean_queue_temps(queue: Path) -> None:
+    candidates = list(queue.glob("tmp*"))
+    if not candidates:
+        return
+    cutoff = time.time() - QUEUE_TEMP_MAX_AGE
+    with local_lock(queue.parent / "queue.lock", blocking=True):
+        for path in candidates:
+            with suppress(OSError):
+                info = path.lstat()
+                if stat.S_ISREG(info.st_mode) and info.st_mtime < cutoff:
+                    path.unlink()
+
+
+def flush(pending: Path, *, lock_timeout: float | None = None) -> str:
+    queue = pending.parent
+    root = queue.parent
     try:
-        with local_lock(root / "inbox.lock", blocking=True):
+        path = root / "inbox.lock"
+        with (local_lock(path, blocking=True) if lock_timeout is None else wait_local_lock(path, lock_timeout)):
             inbox = home() / "inbox" / device_id()
             legacy = sorted(queue.glob("????-??-??.*.json"))
             current = sorted(item for item in queue.glob("*.json") if UUID7.fullmatch(item.stem))
@@ -70,6 +100,7 @@ def append(envelope: dict) -> str:
                 with local_lock(root / "queue.lock", blocking=True):
                     item.unlink()
                     sync_dir(queue)
+            _clean_queue_temps(queue)
     except OSError:
         return "queued" if pending.exists() else "accepted"
     return "accepted"

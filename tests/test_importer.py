@@ -1,3 +1,4 @@
+import errno
 import hashlib
 import io
 import json
@@ -11,10 +12,11 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from threading import Event
+from types import SimpleNamespace
 
 import pytest
 
-from mneme import mcp_install, outputs, rollover
+from mneme import ingest, lock, mcp_install, outputs, rollover
 from mneme.cli import main
 from mneme.envelope import validate
 from mneme.ingest import ingest_once
@@ -24,6 +26,7 @@ SESSION = "019b76da-a800-7001-8000-000000000001"
 INJECTED_CONTENT = (
     "  <local-command-stdout>output", "\t<command-name>/help", " <system-reminder>notice",
     "\n<task-notification>done", " <bash-stdout>output", " <bash-stderr>error",
+    "This session is being continued from a previous conversation that ran out of context.",
 )
 
 
@@ -433,6 +436,48 @@ def test_setup_ingests_and_incremental_respects_skip(trees, capsys):
     assert [entry["content"] for entry in _records(home) if "content" in entry] == ["old prompt", "new prompt"]
 
 
+def test_setup_requests_background_compact_after_ingest(trees, monkeypatch):
+    from mneme import setup
+
+    source, root, _ = trees
+    transcript = source.parent / ".claude/projects/project/history.jsonl"
+    _write(transcript, [_claude("Synthetic setup history to compact.")])
+    calls = []
+
+    def launch(command, **options):
+        with closing(sqlite3.connect(root / "agent0.db")) as db:
+            assert db.execute("SELECT count(*) FROM records WHERE kind = 'record'").fetchone() == (1,)
+        calls.append((command[-2:], options["start_new_session"]))
+
+    monkeypatch.setattr(setup.subprocess, "Popen", launch)
+    monkeypatch.delenv("MNEME_COMPACT", raising=False)
+    assert main(["setup", "--yes", "--json"]) == 0
+    assert calls == [(["compact", "--auto"], True)]
+    monkeypatch.setenv("MNEME_COMPACT", "off")
+    assert main(["setup", "--yes", "--json"]) == 0
+    assert len(calls) == 1
+
+
+def test_setup_defers_history_import_when_lock_times_out(trees, monkeypatch, capsys):
+    from mneme import setup
+
+    wait_local_lock = setup.wait_local_lock
+
+    def busy_history_lock(path, timeout):
+        if path.name == "history-import.lock":
+            assert timeout == 5
+            raise BlockingIOError(errno.EAGAIN, "busy")
+        return wait_local_lock(path, timeout)
+
+    monkeypatch.setattr(setup, "wait_local_lock", busy_history_lock)
+    monkeypatch.setattr(setup, "_import_all", lambda *args: pytest.fail("import started with lock held"))
+    assert main(["setup", "--yes", "--json"]) == 0
+    output = capsys.readouterr()
+    assert "가져오기가 진행 중" in output.err and "다시 실행" in output.err
+    result = json.loads(output.out)
+    assert result["consented"] and result["imports"] == {} and result["ingest"] is None
+
+
 def test_incremental_warns_when_format_changes(trees, capsys):
     source, _, _ = trees
     assert main(["setup", "--yes", "--json"]) == 0
@@ -469,6 +514,7 @@ def test_claude_import_filters_and_combines_text(trees, capsys):
     source, home, _ = trees
     events = [
         _claude("typed prompt", turnOrigin="human"),
+        _claude("This session is being continued from a previous conversation. Fake.", turnOrigin="human"),
         _claude([
             {"type": "text", "text": "first\n"},
             {"type": "tool_result", "text": "private tool output"},
@@ -557,6 +603,8 @@ def test_codex_import_selects_completed_user_messages(trees, capsys):
         _codex("still pending", payload_type="item_started"),
         {"type": "turn_context", "payload": {"cwd": cwd}},
         _codex("<environment_context>\nignore"), _codex("# AGENTS.md\nignore"),
+        _codex("# Overview\n\nGenerate 0 to 3 hyperpersonalized examples"),
+        _codex("You are an expert at upholding safety and compliance standards for Codex ambient suggestions. Fake."),
         *[_codex(text) for text in INJECTED_CONTENT],
     ])
     assert _import("codex", source, capsys)["accepted"] == 1
@@ -703,6 +751,36 @@ def test_queued_prompt_is_not_counted_as_appended(trees, capsys, monkeypatch):
     assert len(list((local / "queue").glob("*.json"))) == 1
 
 
+def test_import_maps_claude_worktree_to_original_project(trees, capsys):
+    source, root, _ = trees
+    cwd = source.parent / "my-repo" / ".claude" / "worktrees" / "agent-example" / "src"
+    _write(source / "project" / "history.jsonl", [_claude("Synthetic worktree request", cwd=str(cwd))])
+    assert _import("claude-code", source, capsys)["accepted"] == 1
+    [entry] = _records(root)
+    assert entry["meta_json"]["project"] == "my-repo"
+
+
+def test_codex_conversation_workspaces_have_no_project(trees, capsys):
+    source, root, _ = trees
+    parent = source.parent / "Documents" / "Codex" / "2026-01-02"
+    cwd = parent / "synthetic-chatgpt-conversation-title"
+    repo = parent / "real-repo"
+    (repo / ".git").mkdir(parents=True)
+    _write(source / f"rollout-day-{SESSION}.jsonl", [
+        {"type": "session_meta", "payload": {"cwd": str(cwd), "originator": "codex_work_desktop"}},
+        {"type": "turn_context", "payload": {"cwd": str(cwd)}},
+        _codex("Synthetic imported conversation prompt"),
+        {"type": "turn_context", "payload": {"cwd": str(repo)}},
+        _codex("Synthetic request from a real Git checkout"),
+    ])
+    assert _import("codex", source, capsys)["accepted"] == 2
+    assert ingest_once()["ingested"] == 2
+    with closing(sqlite3.connect(root / "agent0.db")) as db:
+        assert db.execute("SELECT project, cwd FROM records ORDER BY content").fetchall() == [
+            (None, str(cwd)), ("real-repo", str(repo)),
+        ]
+
+
 def test_codex_history_and_rollout(trees, capsys):
     source, home, local = trees
     source.mkdir()
@@ -716,6 +794,7 @@ def test_codex_history_and_rollout(trees, capsys):
             (other, cwd, subagent, "codex-tui", "m"),
         ])
     user = {"id": "u", "type": "userMessage", "content": [{"type": "text", "text": "test"}]}
+    ambient = {"id": "a", "type": "userMessage", "content": "# Overview\n\nGenerate 0 to 3 hyperpersonalized ideas"}
     edit = {"id": "e", "type": "fileChange", "changes": [
         {"path": path, "kind": {"type": "add"}} for path in ("x", "y", "z", "/tmp/foo", "/outside/x", ".cache/x")
     ]}
@@ -725,7 +804,8 @@ def test_codex_history_and_rollout(trees, capsys):
     ]}
     with closing(sqlite3.connect(source / "thread_history_1.sqlite")) as db, db:
         db.execute("CREATE TABLE thread_items(thread_id, turn_id, created_at_ms, item_type, item_json)")
-        for i, (sid, item) in enumerate([(SESSION, user), (other, user), (SESSION, edit), (SESSION, move)]):
+        items = [(SESSION, user), (other, user), (SESSION, edit), (SESSION, move), (SESSION, ambient)]
+        for i, (sid, item) in enumerate(items):
             db.execute("INSERT INTO thread_items VALUES (?,?,?,?,?)",
                        (sid, "turn", 1767323045123 + i, item["type"], json.dumps(item)))
     event = _codex("test")
@@ -909,6 +989,31 @@ def test_late_tool_error_retracts_previously_counted_edit(trees, capsys):
         events.append(_claude([{"type": "tool_result", "tool_use_id": "x", "is_error": True}]))
 
 
+@pytest.mark.parametrize("rebuild", [False, True])
+def test_writer_renews_lease_within_one_imported_batch(trees, capsys, monkeypatch, rebuild):
+    source, _, _ = trees
+    _write(source / "project/a.jsonl", [_claude(f"fake prompt {n}") for n in range(4)])
+    _import("claude-code", source, capsys)
+    if rebuild:
+        assert ingest_once()["ingested"] == 4
+    now = 1000.0
+    decode = ingest._decode
+
+    def slow_decode(line):
+        nonlocal now
+        now += 21
+        decode(line)
+
+    monkeypatch.setattr(lock, "time", SimpleNamespace(time=lambda: now, monotonic=lambda: now))
+    monkeypatch.setattr(ingest, "_decode", slow_decode)
+    if rebuild:
+        assert main(["rebuild", "--apply"]) == 0
+        assert json.loads(capsys.readouterr().out)["applied"]
+    else:
+        assert ingest_once()["ingested"] == 4
+    assert now > 1060
+
+
 def test_rebuild_retracts_late_tool_error_after_rollover(trees, capsys, monkeypatch):
     source, home, local = trees
     local.mkdir()
@@ -1069,3 +1174,43 @@ def test_setup_imports_vscode_empty_window_chat(trees, capsys):
     assert "cwd" not in row["meta_json"]
     assert main(["import", "--all", "--incremental"]) == 0
     assert json.loads(capsys.readouterr().out)["vscode-chat"]["duplicate"] == 1
+
+
+def test_dispatch_marker_only_at_start_of_transcript_prompt(trees, capsys):
+    source, home, _ = trees
+    marker = f"[mneme:orchestrator {SESSION}]"
+    _write(source / "project/history.jsonl", [_claude(marker + " review")])
+    _write(source / f"rollout-day-{SESSION}.jsonl", [
+        _codex(marker + "\nreview"), _codex("Example " + marker), _codex("[mneme:orchestrator bad]"),
+    ])
+    _write(source / "history.jsonl", [
+        {"display": marker + " review", "timestamp": 1767323045123, "conversationId": SESSION},
+    ])
+    for channel in ("claude-code", "agy", "codex"):
+        assert _import(channel, source, capsys)["accepted"] == (2 if channel == "codex" else 0)
+    assert {row["content"] for row in _records(home)} == {"Example " + marker, "[mneme:orchestrator bad]"}
+
+
+@pytest.mark.parametrize("ingested", [False, True])
+def test_codex_external_import_keeps_prompts_without_originals(trees, capsys, ingested):
+    source, home, _ = trees
+    claude = source.parent / "claude"
+    _write(claude / "project/history.jsonl", [_claude("fix tests")])
+    assert _import("claude-code", claude, capsys)["accepted"] == 1
+    if ingested:
+        assert ingest_once()["ingested"] == 1
+    replay = _codex("fix   tests")
+    replay["payload"]["turn_id"] = "external-import-turn-1"
+    native = _codex("new prompt")
+    native["payload"]["turn_id"] = "regular-turn"
+    _write(source / f"rollout-day-{SESSION}.jsonl", [replay, native])
+    with closing(sqlite3.connect(source / "thread_history_1.sqlite")) as db, db:
+        db.execute("CREATE TABLE thread_items(thread_id, turn_id, created_at_ms, item_type, item_json)")
+        item = {"id": "item-2", "content": "history copy"}
+        db.execute("INSERT INTO thread_items VALUES (?,?,?,?,?)",
+                   (SESSION, "external-import-turn-2", 1767323045123, "userMessage", json.dumps(item)))
+    assert _import("codex", source, capsys, "--dry-run")["skipped"] == 1
+    assert _import("codex", source, capsys)["accepted"] == 2
+    prompts = {row["content"]: row["meta_json"]["agent"].get("turn_id")
+               for row in _records(home) if "event" not in row}
+    assert prompts == {"fix tests": None, "new prompt": "regular-turn", "history copy": "external-import-turn-2"}

@@ -13,7 +13,7 @@ from mneme.query import search
 FAKE = r'''
 import json, sys
 prompt = sys.stdin.read()
-if prompt.startswith("[mneme-compact:final]"):
+if prompt.startswith(("[mneme-compact:final]", "[mneme-compact:style]")):
     n = prompt.count("가짜 기록")
     print(json.dumps({"summary": f"요약 {n}건: 결론 먼저.", "work_style": "짧게."}, ensure_ascii=False))
 else:
@@ -137,13 +137,26 @@ def test_first_compact_after_rollover_uses_only_latest_archive_summary(storage, 
 
     def fake_call(config, prompt):
         prompts.append(prompt)
-        return '{"summary": "새 요약", "work_style": ""}' if "[mneme-compact:final]" in prompt else "부분 요약"
+        return ('{"summary": "새 요약", "work_style": ""}'
+                if prompt.startswith(("[mneme-compact:final]", "[mneme-compact:style]")) else "부분 요약")
 
     monkeypatch.setattr(compact, "_call", fake_call)
-    monkeypatch.setenv("MNEME_COMPACT_CHUNK_TOKENS", "850")
+    monkeypatch.setenv("MNEME_COMPACT_CHUNK_TOKENS", "1200")  # 지시문(약 760토큰) + 조각
     assert main(["compact", "--dry-run", "--force"]) == 0
     preview = capsys.readouterr()
     plan = json.loads(preview.out)
+    if archive == "damaged":
+        # 이어 붙일 이전 summary를 읽을 수 없으면 사슬을 끊지 않게 보류한다(이벤트·횟수 그대로).
+        assert plan["skipped"] == "previous_snapshot_unavailable" and not prompts
+        assert main(["compact", "--force"]) == 1
+        result = capsys.readouterr()
+        assert json.loads(result.out)["held"] == "previous_snapshot_unavailable" and not prompts
+        assert "backfill_snapshot_unavailable (agent0.db)" in result.err
+        assert _db(local / "agent1.db", "SELECT count(*), (SELECT compact_count FROM db_meta) FROM records "
+                   "WHERE kind='summary'") == [(0, 0)]
+        assert not any('"compact"' in line and '"db_n":1' in line for path in (root / "inbox").glob("*/*.jsonl")
+                       for line in path.read_text().splitlines())
+        return
     assert not prompts and plan["chunks"] > 1
     if archive in ("recoverable", "unarchived"):
         assert previous.read_bytes() == b"damaged snapshot"
@@ -151,19 +164,24 @@ def test_first_compact_after_rollover_uses_only_latest_archive_summary(storage, 
     assert main(["compact", "--force"]) == 0
     result = capsys.readouterr()
     assert json.loads(result.out)["db_n"] == 1
-    assert sum(prompt.startswith("[mneme-compact:map]") for prompt in prompts) == plan["chunks"]
-    prior = prompts[-1].split("<previous>\n", 1)[1].split("</previous>", 1)[0]
-    assert prior == {
-        "damaged": "",
-        "intact": "- 요약 4건: 결론 먼저.\n  work_style: 짧게.\n",
-        "legacy_style": "- 요약 4건: 결론 먼저.\n",
-        "recoverable": f"- {recoverable_summary}\n  work_style: 짧게.\n",
-        "unarchived": f"- {recoverable_summary}\n  work_style: 짧게.\n",
-    }[archive]
+    assert sum("<records>\n" in prompt for prompt in prompts) == plan["chunks"]
+
+    def prior(tag):
+        prompt = [p for p in prompts if p.startswith(f"[mneme-compact:{tag}]")][-1]
+        return prompt.split("<previous>\n", 1)[1].split("</previous>", 1)[0]
+    # D32: 이 DB에 없는 프로젝트는 직전 DB의 같은 프로젝트 summary에 이어 붙인다.
+    if archive in ("intact", "legacy_style"):
+        assert prior("final").startswith("### ") and prior("final").endswith("요약 4건: 결론 먼저.\n")
+    else:
+        assert prior("final") == {"damaged": ""}.get(archive, f"{recoverable_summary}\n")
+    assert prior("style") == ("work_style: 짧게.\n" if archive in ("intact", "recoverable", "unarchived") else "")
     for err in (preview.err, result.err):
         assert ("backfill_snapshot_unavailable (agent0.db)" in err) == (archive == "damaged")
     style = "짧게." if archive in ("intact", "recoverable", "unarchived") else None
-    assert _db(local / "agent1.db", "SELECT work_style, supersedes FROM records WHERE kind='summary'") == [(style, None)]
+    replaced = None if archive == "damaged" else _db(
+        local / "agent0.db", "SELECT id FROM records WHERE kind='summary' AND compact_no=2")[0][0]
+    assert _db(local / "agent1.db", "SELECT work_style, supersedes FROM records WHERE kind='summary'") == [
+        (style, replaced)]
 
     previous.write_bytes(snapshot)
     _write(root, 300, 3, day="2026-01-04")

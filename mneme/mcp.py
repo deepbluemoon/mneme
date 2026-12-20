@@ -41,11 +41,11 @@ _FILTERS = {
 TOOLS = [
     {
         "name": "context",
-        "description": "Load the current Core, optionally scoped to a session.",
+        "description": "Load the current Core, optionally prioritizing a session's project.",
         "inputSchema": {
             **_object({
                 "profile": {**TEXT, "enum": list(loader.PROFILES), "default": "cloud"},
-                "budget_tokens": {"type": "integer", "minimum": 1, "maximum": loader.PROFILES["cloud"]},
+                "budget_tokens": {"type": "integer", "minimum": 1, "maximum": loader.MAX_BUDGETS["cloud"]},
                 "session_id": TEXT,
             }),
             "if": {"required": ["profile"], "properties": {"profile": {"const": "local"}}},
@@ -149,8 +149,8 @@ def _context(arguments, paths):
     profile = arguments.get("profile", "cloud")
     if not isinstance(profile, str) or profile not in loader.PROFILES:
         return _tool_error("invalid_field")
-    ceiling = loader.PROFILES[profile]
-    tokens = arguments.get("budget_tokens", ceiling)
+    ceiling = loader.MAX_BUDGETS[profile]
+    tokens = arguments.get("budget_tokens", loader.PROFILES[profile])
     session = arguments.get("session_id")
     if type(tokens) is not int or not 1 <= tokens <= ceiling:
         return _tool_error("invalid_field")

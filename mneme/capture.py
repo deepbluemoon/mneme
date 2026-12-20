@@ -2,14 +2,18 @@
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 
 from . import inbox
 from .cli import child_command
-from .envelope import MAX_LINE, json_object, make_envelope, uuid7, validate
+from .envelope import MAX_LINE, UUID7, json_object, make_envelope, session_id, uuid7, validate
 from .redact import redact_envelope
 from .store import record_metadata
+
+
+ORCHESTRATOR_MARKER = re.compile(r"\[mneme:orchestrator (" + UUID7.pattern + r")\]")
 
 
 class Parser(argparse.ArgumentParser):
@@ -24,13 +28,20 @@ def capture_disabled() -> bool:
 
 def capture_skipped(envelope: dict) -> bool:
     return (capture_disabled() or envelope["content"].startswith("#nomneme")
+            or (envelope.get("meta_json", {}).get("via") == "transcript"
+                and ORCHESTRATOR_MARKER.match(envelope["content"]) is not None)
             or envelope["session_id"] in os.environ.get("MNEME_EXCLUDED_SESSIONS", "").splitlines())
 
 
 def record(envelope: dict) -> str:
+    envelope = prepare_record(envelope)
+    return "skipped" if envelope is None else inbox.append(envelope)
+
+
+def prepare_record(envelope: dict) -> dict | None:
     if capture_skipped(envelope):
-        return "skipped"
-    return inbox.append(validate(redact_envelope(validate(envelope))))
+        return None
+    return validate(redact_envelope(validate(envelope)))
 
 
 def request_ingest() -> None:
@@ -38,6 +49,20 @@ def request_ingest() -> None:
         subprocess.Popen(child_command("mneme.cli", "ingest", "--once"),
                          start_new_session=True, stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def _record_session(args) -> str:
+    if args.session is not None:
+        return args.session
+    if args.actor == "orchestrator":
+        claude = os.getenv("CLAUDE_CODE_SESSION_ID", "").strip()
+        codex = os.getenv("CODEX_THREAD_ID", "").strip()
+        # Nested agents may inherit both IDs. Neither identifies the sender reliably then.
+        if claude and not codex:
+            return session_id("cc:", claude)
+        if codex and not claude:
+            return session_id("codex:", codex)
+    return uuid7()
 
 
 def _input(args) -> dict:
@@ -51,7 +76,7 @@ def _input(args) -> dict:
         return validate(json_object(raw))
     return make_envelope(args.content, source="cli" if args.source is None else args.source,
                          actor="user" if args.actor is None else args.actor,
-                         session=args.session if args.session is not None else uuid7(),
+                         session=_record_session(args),
                          meta=json_object(args.meta) if args.meta is not None else None)
 
 

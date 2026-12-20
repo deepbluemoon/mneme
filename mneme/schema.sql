@@ -58,7 +58,7 @@ CREATE INDEX IF NOT EXISTS records_recent ON records(created_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS records_session ON records(session_id, created_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS records_project ON records(project, created_at);
 CREATE INDEX IF NOT EXISTS records_summary ON records(summary_id);
-CREATE UNIQUE INDEX IF NOT EXISTS records_compact_no ON records(compact_no);
+CREATE UNIQUE INDEX IF NOT EXISTS records_compact_project ON records(compact_no, project);
 CREATE INDEX IF NOT EXISTS records_input ON records(norm_sha256, created_at);
 
 CREATE VIEW IF NOT EXISTS prompts AS

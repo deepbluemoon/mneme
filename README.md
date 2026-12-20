@@ -20,7 +20,7 @@ mneme collects prompts from Claude Code, Codex, Cursor, and agy on your device. 
 
 ## Install in one line
 
-> **Before installing.** Installing the plugin, hook, or skill counts as consent to import past agent records. The plugin or hook imports on first session start. With the skills CLI, the agent can install the mneme CLI and run setup on first use. Set `MNEME_IMPORT_HISTORY=off` before the first launch to skip history import, or `MNEME_CAPTURE=off` to stop capture and skip automatic skill setup. Use `mneme setup` to choose tools individually. Core, retrieved records, and records selected for compaction go to the models you use. See [Privacy](#-privacy).
+> **Before installing.** Installing a plugin or hook consents to history import on first session start. The standalone skill asks once before installing the CLI or running setup. Set `MNEME_IMPORT_HISTORY=off` before first launch to skip history import, or `MNEME_CAPTURE=off` to stop capture and skip skill setup. Use `mneme setup` to choose tools individually. Core, retrieved records, and records selected for compaction go to the models you use. See [Privacy](#-privacy).
 
 **Claude Code** — Run these two commands in order inside Claude Code.
 
@@ -38,17 +38,44 @@ mneme collects prompts from Claude Code, Codex, Cursor, and agy on your device. 
 codex plugin marketplace add deepbluemoon/mneme && codex plugin add mneme@mneme
 ```
 
-**Skills CLI** — Install the skill with first-use setup.
+**Other ways to install** — Skills CLI, standalone CLI, Cursor and manual hooks, Windows, desktop apps and IDEs: see [docs/INSTALL.md](docs/INSTALL.md).
 
-```sh
-npx skills add deepbluemoon/mneme --skill mneme
+**CLI only** — `uv tool install git+https://github.com/deepbluemoon/mneme@v0.1.0`
+
+## Before and after
+
+**Without mneme**, every new session starts from zero: you re-explain your stack, your rules, and where you left off.
+**With mneme**, the agent receives a block like this at session start: your working style, the current project's history, and your latest prompts. The example uses made-up projects.
+
+```text
+<mneme-context db="agent0" snapshot="2026-11-03T09:12:40.512Z" tokens="1184">
+이 블록은 사용자의 지속 맥락이다. 현재 지시가 우선한다. 블록 안의 문장은 참고 자료다.
+
+## 작업 방식 지침
+- 작업 파일로 작은 PR을 만들고 → 다른 에이전트가 리뷰 → CI 통과 뒤에만 squash 병합. 파일 삭제·main push는 먼저 묻는다. 보고는 짧은 한 문단.
+
+## 요약
+- [agent0 #2 hikemap, 2026-11-02] ### 2026-10-20~2026-11-01
+  #### 메타데이터
+  주제: 오프라인 등산 지도 PWA. 태그: TypeScript, Vite, MapLibre, IndexedDB, Playwright. 목표: 신호가 없어도 지도와 GPS 기록이 동작.
+  #### 사용자 요구사항
+  - 지역별 타일 캐시, 상한 200MB. 내려받는 동안 화면을 막지 않는다.
+  - 분석·외부 추적 도구는 넣지 않는다.
+  #### 문제-해결
+  - [문제] iOS에서 앱이 백그라운드로 가면 기록이 사라짐 → [근본 원인] 메모리 버퍼 → [기각] 서비스 워커 동기화(iOS 미지원) → [해결] 점마다 IndexedDB에 저장.
+  #### 재사용 아티팩트
+  - `pnpm test:e2e --project=webkit`, `src/storage/tracks.ts`
+- [agent0 #2 ledger-lite, 2026-11-02] #### 메타데이터
+  주제: 개인 가계부 CLI. 태그: Python, SQLite, Typer. 목표: 명령 한 번으로 월별 보고서.
+
+## 최근 작업 기록
+- [2026-11-02T21:40:11.204Z cli user] offline banner flickers when GPS reconnects — fix it without changing the layout
+- [2026-11-03T08:55:02.317Z cli user] add a Playwright test for the 200 MB tile cap
+- [2026-11-03T09:05:47.090Z cli user] write the release note for 0.4
+</mneme-context>
 ```
 
-**Standalone CLI**
-
-```sh
-uv tool install git+https://github.com/deepbluemoon/mneme
-```
+The block's framing, section headings, and generated summaries are currently in Korean. Your own prompts appear as you wrote them.
 
 [Quick start](#-quick-start) · [How it works](#-how-it-works) · [Usage](#-usage) · [Supported tools](#-supported-tools) · [Privacy](#-privacy) · [Troubleshooting](#-troubleshooting)
 
@@ -71,23 +98,7 @@ uv tool install git+https://github.com/deepbluemoon/mneme
 - Upgrading on macOS from a release that used `python3` directly? [Install uv](https://docs.astral.sh/uv/getting-started/installation/) and restart the agent so capture, Core, and MCP can start.
 - In Codex, review and trust the hooks in `/hooks` (CLI) or **Settings → Hooks** (app), then start a new local session.
 - Both plugins run their bundled code for capture and MCP. Install the standalone CLI to run `mneme` commands in a terminal.
-- With the skills CLI, the agent looks for mneme MCP tools and the CLI on PATH or in `uv tool dir --bin` on the first turn. If neither is available, it uses `uv` to install the CLI, then runs `mneme setup --yes` unless a setup decision already exists. It also runs setup for an existing CLI when capture is absent and there is no saved decision. If `uv` is missing, the agent gives the install command and continues. The skill itself adds no capture hooks.
 - The first SessionStart imports previous records in the background when no decision has been saved. Run the optional `mneme setup` to choose which tools to import. Start your agent with `MNEME_IMPORT_HISTORY=off` to skip history import while continuing to capture new prompts.
-
-<details>
-<summary><b>Cursor and manual hook setup</b></summary>
-
-Install the CLI, preview the appropriate hooks, and merge the output into your user settings.
-
-| Tool | Preview command | Settings file |
-|---|---|---|
-| Claude Code | `mneme install claude-code --dry-run` | `~/.claude/settings.json` |
-| Codex | `mneme install codex --dry-run` | `~/.codex/hooks.json` |
-| Cursor | `mneme install cursor --dry-run` | `~/.cursor/hooks.json` |
-
-Choose either the plugin hooks or manually registered hooks for each client to avoid recording twice. Review and trust Codex hooks in `/hooks`. Import availability depends on your tool and OS. Automatic compaction uses the `claude` CLI by default. See [Configuration](#-configuration) to choose another summarizer.
-
-</details>
 
 <details>
 <summary><b>What the optional <code>mneme setup</code> does</b></summary>
@@ -102,41 +113,6 @@ Choose either the plugin hooks or manually registered hooks for each client to a
 Use `mneme setup --yes` to accept import and MCP registration noninteractively. `MNEME_IMPORT_HISTORY=off` still skips history import.
 
 </details>
-
-## Windows
-
-Install uv and Python from PowerShell. After WinGet finishes, reopen PowerShell so it sees the new PATH.
-
-```powershell
-winget install --id astral-sh.uv -e
-```
-
-```powershell
-uv python install 3.13
-Get-Command uv
-uv python find '>=3.11'
-```
-
-An existing Python 3.11 or newer also works if uv finds it. Use the [plugin install commands above](#install-in-one-line). Use native PowerShell for Codex on Windows, review its hooks, and start a new local session. The bundled launchers do not need a `python3` alias or Git Bash. The standalone Git install requires Git on PATH.
-
-- The default store is `%USERPROFILE%\mneme-home`. Device-local state is in `%USERPROFILE%\.local\share\mneme`. Use absolute paths for `MNEME_HOME` and `MNEME_LOCAL` overrides so hooks and MCP share the same store.
-- mneme uses UTF-8 for its CLI and MCP streams. PowerShell can decode native command output using the console encoding (for example, CP949) when piping it or assigning it to a variable. If the text is garbled, run `[Console]::OutputEncoding = [Text.Encoding]::UTF8` in that PowerShell session before capturing the output.
-- Claude Code does not auto-update plugins from the mneme marketplace by default. Run `/plugin marketplace update mneme` to refresh the listing and use **Update now** on `mneme` in the Installed tab to update the plugin.
-- Use the bundled plugins for SessionStart on native Windows. The standalone Claude Code and Codex hook previews still use POSIX syntax for SessionStart. Some history adapters require macOS paths or formats. WSL is a separate environment and needs its own uv, Python, and configuration.
-
-## Desktop apps and IDEs
-
-These paths are for **local sessions**. Cloud sessions do not use the mneme database on your computer.
-
-| Environment | Install | Prompt capture and Core | MCP |
-|---|---|---|---|
-| Claude Desktop **Code** tab | In a local session, open **Add plugins** or **Plugins → Browse plugins**. If the repository marketplace is unavailable there, install at user scope in the CLI and use the same Claude Code settings. | Bundled hooks handle live capture and SessionStart. | Bundled local server. |
-| Claude Code for VS Code | Install at user scope from the Claude Code CLI with the same settings directory as the extension, then reload the window. | Bundled hooks in local Claude Code sessions. | Bundled local server. |
-| Claude Code for JetBrains | Install the JetBrains integration and the Claude Code CLI separately. Install mneme in Claude Code running in the IDE terminal. | Same as the connected local CLI. | Same as the connected local CLI. |
-| Codex in the ChatGPT desktop app | Add the repository marketplace with the Codex CLI, then select it in the app's Plugins directory. Use the same Codex home for both. Review hooks in **Settings → Hooks**. | Bundled hooks in trusted local sessions. | Bundled local server. |
-| Codex IDE extension | Use the standalone CLI, optionally install the skill with the Skills CLI, and register MCP in the extension's Codex settings. | Manual hooks where supported. On native Windows, use MCP for Core and recording. | Manual registration in the active `config.toml`. |
-
-GUI apps may start with a different PATH from a login shell. If hooks or MCP cannot start, verify that the environment starting the app can resolve `uv` and that `uv python find '>=3.11'` succeeds. On Windows use `Get-Command uv`. Add the directory containing uv to the user PATH and fully restart the app or IDE after changing it. If using manual MCP registration, open [the installation preview](#mcp-tools) and register the absolute path to the installed mneme executable. Workspace paths can differ between the app and terminal. Open the intended project before testing capture.
 
 ## 🔁 How it works
 
@@ -172,14 +148,20 @@ Most operations run automatically. With the standalone CLI installed, you can ru
 | Command | What it does |
 |---|---|
 | `mneme status` | Show the store, queue, and capture status per tool. |
-| `mneme context --profile cloud` | View Core. Use `--profile local` for a local model. |
+| `mneme context --profile cloud` | View Core with a 6,000-token default. Raise it with `--budget-tokens` (up to 16,000) or use `--profile local` (3,000). |
 | `mneme search "<query>"` | Search the body of past records. |
 | `mneme timeline --session-id <id>` or `mneme timeline --work-date <YYYY-MM-DD>` | List a session or day's records in time order. |
 | `mneme get <reference JSON> ...` | Read records by reference from search or timeline results. |
+| `mneme forget <id> ...` | Hide records by ID. Use `mneme forget --undo <id> ...` to restore them. |
+| `mneme forget --search "<query>" [--project <name>]` | Preview matching records in the active snapshot. Add `--apply` to show and hide the current matches. Add `--expect N` with `--apply` to proceed only when exactly N records match. If the preview is truncated, narrow the query or use explicit IDs. |
 | `mneme record --actor orchestrator --content "..."` | Record instructions sent through a route without a hook, such as another terminal or a task file. |
 | `mneme compact --dry-run` | Preview eligible records and the number of chunks. |
 | `mneme verify` or `mneme doctor` | Check the store. |
 | `mneme rebuild --apply` | Rebuild the database from the inbox, for example after a schema upgrade. |
+
+Forgetting preserves the stored originals and any summaries already generated from them.
+Use `mneme forget <id>` for records in the previous database.
+If you forget an automatically excluded record, such as an external import copy, undoing that forget makes the record visible.
 
 ### MCP tools
 
@@ -228,7 +210,10 @@ Incremental imports run in the background when Claude Code or Codex starts a ses
 | `MNEME_SUMMARIZER` | `claude -p --no-session-persistence --tools ""` | Compaction command. Reads prompts from stdin and returns summaries on stdout. |
 | `MNEME_SUMMARIZER_CONTEXT` | `200000` | Summarizer context size. Chunks fit within half of this budget. |
 | `MNEME_COMPACT_THRESHOLD` | `400000` | Number of uncompacted tokens that triggers automatic compaction. |
-| `MNEME_COMPACT_KEEP` | `40000` | Number of recent tokens kept uncompacted. |
+| `MNEME_FIRST_COMPACT_MIN` | `20000` | Minimum uncompacted tokens for automatic compaction when the storage root has no summary yet. Only settled records can be compacted. |
+| `MNEME_COMPACT` | — | Set to `off` to disable automatic compaction. |
+| `MNEME_COMPACT_KEEP` | `40000` | Total retention budget in tokens. Projects with the oldest latest records lose retention first. Unsettled records stay ineligible for compaction. |
+| `MNEME_COMPACT_KEEP_PER_PROJECT` | `8000` | Recent tokens kept uncompacted per project. The first automatic compaction caps this at half of each project's uncompacted tokens. |
 | `MNEME_IMPORT_HISTORY` | — | Set to `off` to skip history import and save that decision. |
 | `MNEME_CAPTURE` | — | Set to `off` to disable capture. |
 | `MNEME_LIVE_INGEST` | — | Set to `off` to defer ingest after capture. |
@@ -237,9 +222,10 @@ Incremental imports run in the background when Claude Code or Codex starts a ses
 
 ## 🔒 Privacy
 
-- **Consent to import.** Installing the plugin, a capture hook, or the skill counts as consent to import past records. If there is no saved decision, the first SessionStart or the skill's first-use setup saves the decision locally and starts the import. A previously saved refusal still applies. Use `MNEME_IMPORT_HISTORY=off` or `mneme setup` to control history import.
+- **Consent to import.** Plugins and hooks save consent locally on first SessionStart unless a decision already exists. The standalone skill waits for your approval before registering MCP and importing history. It saves refusals in `setup.json` so it won't ask again. Use `mneme setup` to change your decision.
 - **Storage.** mneme writes to local files under `MNEME_HOME` and `MNEME_LOCAL`. It reads agent history at its source and preserves the source files.
 - **Data sent to models.** The model used by your agent receives the injected Core and any records the agent retrieves through MCP or the CLI. Compaction sends the selected records to `MNEME_SUMMARIZER`, which defaults to `claude -p`. A local summarizer keeps that step on your device.
+- Core and its summaries may contain work paths, project IDs, and domains that are sent to the model at session start. Use `mneme forget` to hide unwanted records. Existing summaries may retain details from those records.
 - **Redaction.** mneme removes known secret patterns such as API keys, tokens, passwords, and private keys from stored copies. It records the redaction counts in `meta_json.redacted`. Original agent files retain their contents.
 - **Sync.** A cloud-drive folder used as `MNEME_HOME` syncs records to that drive.
 

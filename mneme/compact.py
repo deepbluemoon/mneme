@@ -1,6 +1,6 @@
-"""`mneme compact`: 오래된 미압축 원본을 조각별로 요약해 summary 한 건으로 합친다.
+"""`mneme compact`: 오래된 미압축 원본을 프로젝트별로 조각 요약해 프로젝트마다 summary를 이어 붙인다.
 
-00 D8·D9·D11·D19·D20, 02 §Compact 한 회, 03 §5. 요약기는 기본 `claude -p`(사용자가 쓰는 Claude)이고
+00 D8·D9·D11·D19·D20·D32, 02 §Compact 한 회, 03 §5. 요약기는 기본 `claude -p`(사용자가 쓰는 Claude)이고
 `MNEME_SUMMARIZER`로 바꿀 수 있다. 세션 시작 설정이 `mneme compact --auto &`로 뒤에서 띄운다.
 """
 import argparse
@@ -19,20 +19,23 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from . import home, ingest, lock, rollover, store
+from .capture import capture_disabled
 from .envelope import uuid7, utc_now
 
-PROMPT_VERSION = "compact-v4"
+PROMPT_VERSION = "compact-v7"
 DEFAULT_SUMMARIZER = ["claude", "-p", "--no-session-persistence", "--tools", ""]
-SUMMARY_LIMIT = 512  # 02: 출력은 512토큰 이내
+OTHER = store.OTHER_PROJECT
+SHORT_CHARS = 200  # D32 ③: orchestrator 원본은 첫 줄 또는 앞 200자만
 PARTIAL_LIMIT = 2_000  # map·merge 부분 요약 한 건의 상한(지시는 1,500자)
 MAX_LINE = 98_304  # ingest가 받는 한 줄 상한(envelope.MAX_LINE)
-EVENT_RESERVE = 16_384  # compact 이벤트에서 대상 id 목록 밖(요약·work_style·공통 필드)의 몫
+EVENT_RESERVE = 32_768  # 대상 id 목록 밖의 몫: 4,096토큰 요약(\u 이스케이프 최대 6바이트/토큰)·work_style·공통 필드
 MAX_TARGETS = (MAX_LINE - EVENT_RESERVE) // 39  # id 하나 = 36자 + 따옴표 2 + 쉼표 1
 WORK_STYLE_LIMIT = 1024   # 03: work_style은 1~1024 UTF-8 바이트
 NOT_SHORTER = "summary_not_shorter"  # 요약이 원본보다 짧지 않음: 대상이 늘어야 다시 시도한다
 
 _RULES = """규칙:
-- 구간의 모든 기록을 읽고 결정·위임·검증 습관, 자주 지적하는 원칙, 결과물 형태를 정리하라. 말투는 추론하거나 옮기지 마라.
+- 말투는 추론하거나 옮기지 마라.
+- actor=orchestrator 줄은 다른 에이전트에 보낸 지시의 첫 줄만 남긴 것이다. 작업 흐름을 따라가는 데만 써라.
 - actor=unknown과 actor=orchestrator 줄은 맥락으로만 사용하라. 사용자가 직접 지적했다고 단정하지 말고 부분 요약에서도 출처를 구분하라.
 - 같은 선호가 시간에 따라 바뀌었으면 최신 선호가 과거를 덮는다. 최신 기준을 명시하라(예: "이전엔 X, 최신 기준 Y").
 - 비밀값, 토큰, 비밀번호, 개인 식별 정보는 옮기지 마라.
@@ -43,31 +46,60 @@ _OUTPUT_RULE = """세션의 결과 경로에서 폴더 구조와 이름 규칙, 
 결과물 형태와 작업 흐름을 파악하고 작업 방식 지침에 반영하라.
 """
 
+# 2026-12-19 사용자 지침: 기록을 독립적이고 검색 가능한 지식 레코드로 압축한다. mneme 기록은 입력(프롬프트)뿐이라
+# 근거가 있는 항목만 채우고 지어내지 않는다.
+HEADINGS = ("#### 메타데이터", "#### 사용자 요구사항", "#### 문제-해결", "#### 재사용 아티팩트")
+
+_GUIDE = """기록을 독립적이고 검색 가능한 지식 레코드로 압축하라. 아래 네 머리를 이 순서로 쓴다.
+#### 메타데이터: 주요 주제, 기술 스택 태그, 핵심 목표(1문장).
+#### 사용자 요구사항: 사용자가 명시한 핵심 의도, 제약 사항, 예외 상황(edge case) 조건, 작업 방식·검증 습관. actor=user·unknown 줄에서만 뽑는다.
+에이전트 모델·effort 선택, 도구 버전처럼 금방 바뀌는 운영 설정은 사용자 요구사항에서 빼고, 맥락에 꼭 필요할 때만 날짜를 붙여 남긴다.
+#### 문제-해결: [문제] -> [근본 원인] -> [기각된 접근과 이유] -> [최종 해결책]. 사안마다 한 줄.
+최종 해결책이나 확정된 결론이 있는 사안만 쓴다. 근거가 없는 단계는 생략하고 "원인 기록 없음"이나 "미기재" 같은 문구를 쓰지 않는다. 해당 사안이 없으면 이 절은 비워 둔다.
+#### 재사용 아티팩트: 기록에 나온 최종 명령어, 경로, 스키마, 설정 블록(중간 초안 제외).
+기록은 사용자가 AI에 보낸 입력뿐이고 AI의 답이나 실행 결과는 없다. 기록에 근거가 있는 내용만 쓰고, 다른 절에 근거가 없으면 "없음"으로 둔다. 지어내지 마라.
+빼는 것: 정중한 표현·추임새·반복 확인, 근본 원인과 무관한 일시적 오타·구문 오류, 고치지 않고 읽기만 한 보일러플레이트 내용.
+"""
+
 MAP_PROMPT = """[mneme-compact:map]
 너는 mneme의 기억 압축기다. 아래 <records>는 한 사용자의 AI 프롬프트 기록 일부다(오래된 것부터).
-이 조각을 한국어로 요약하라: 1) 작업 방식 2) 선호와 금지 사항 3) 반복 주제 4) 진행 중인 일과 결정.
-""" + _RULES + """
-출력: 요약 본문만, 1,500자 이내.
+이 조각을 한국어로 압축하라.
+""" + _GUIDE + _RULES + """
+출력: 압축 본문만, 1,500자 이내.
 """
 
 MERGE_PROMPT = """[mneme-compact:merge]
-너는 mneme의 기억 압축기다. 아래 <partials>는 같은 사용자의 기록을 시간순으로 나눠 만든 부분 요약이다(오래된 것부터).
-하나의 부분 요약으로 합쳐라: 1) 작업 방식 2) 선호와 금지 사항 3) 반복 주제 4) 진행 중인 일과 결정.
-""" + _RULES + """
-출력: 요약 본문만, 1,500자 이내.
+너는 mneme의 기억 압축기다. 아래 <partials>는 같은 사용자의 기록을 시간순으로 나눠 만든 부분 압축이다(오래된 것부터).
+하나의 부분 압축으로 합쳐라. 같은 머리끼리 합치고 겹치는 내용은 한 번만 쓴다.
+""" + _GUIDE + _RULES + """
+출력: 압축 본문만, 1,500자 이내.
 """
 
 FINAL_PROMPT = """[mneme-compact:final]
-너는 mneme의 기억 압축기다. 다음 세션의 AI가 이 사용자를 이어서 돕도록 최종 기억 요약을 만든다.
-<previous>는 이전 요약(있으면), 그 뒤 <records> 또는 <partials>는 새로 요약할 기록이다(오래된 것부터).
-summary에는 작업 방식과 선호, 반복 주제, 진행 중인 일을 담는다. 이전 요약에서 여전히 유효한 내용은 유지하고,
-새 기록이 이전 요약과 충돌하면 최신 기준을 명시한다.
-work_style에는 근거가 있는 작업 방식 지침을 일부가 아닌 갱신된 전체로, 한두 문장으로 다시 쓴다.
+너는 mneme의 기억 압축기다. 다음 세션의 AI가 이 사용자의 한 프로젝트 작업을 이어서 돕도록 이번 구간의 지식 레코드를 만든다.
+<previous>는 이 프로젝트의 이전 요약(있으면)이다. 고치거나 되풀이하지 말고 참고만 하라.
+그 뒤 <records> 또는 <partials>의 새 기록(오래된 것부터)만 압축한다. 이전 요약과 달라진 결정은 최신 기준을 명시한다.
+""" + _GUIDE + _RULES + """
+출력: 다른 글 없이 JSON 객체 하나만. summary 값은 네 머리를 담은 짧은 마크다운 문자열이다.
+{"summary": "<1,000자 이내>"}
+"""
+
+STYLE_PROMPT = """[mneme-compact:style]
+너는 mneme의 기억 압축기다. <previous>는 이전 작업 방식 지침(있으면), 그 뒤 <records> 또는 <partials>는 새 기록이다(오래된 것부터).
+work_style에는 근거가 있는 작업 방식 지침(결정·위임·검증 습관, 자주 지적하는 원칙, 결과물 형태)을 일부가 아닌 갱신된 전체로, 한두 문장으로 다시 쓴다.
 이전 작업 방식 지침에서 여전히 유효한 원칙은 유지하고, 새 근거로 바뀐 원칙은 고치며, 더는 따르지 않게 된 원칙은 빼고 쓴다.
 빈 문자열은 '변경 없음'으로 다뤄 이전 지침을 그대로 유지한다. 바꿀 것이 없거나 이전 지침과 새 근거가 모두 없으면 빈 문자열을 쓴다.
 """ + _RULES + """
 출력: 다른 글 없이 JSON 객체 하나만.
-{"summary": "<400자 이내>", "work_style": "<200자 이내>"}
+{"work_style": "<200자 이내>"}
+"""
+
+CONDENSE_PROMPT = """[mneme-compact:condense]
+너는 mneme의 기억 압축기다. 아래 <previous>는 한 프로젝트의 지난 구간 요약들이다(### 기간 머리, 오래된 것부터).
+기간 머리(### …)와 각 구간의 네 머리(#### 메타데이터, #### 사용자 요구사항, #### 문제-해결, #### 재사용 아티팩트) 구조는 그대로 두고
+전체를 한도 안으로 다시 줄여라. 오래된 구간일수록 더 짧게 줄이고, 최근 구간의 결정과 남은 일, 재사용 아티팩트는 유지한다.
+""" + _RULES + """
+출력: 줄인 본문만.
 """
 
 
@@ -98,12 +130,17 @@ def _env_int(name: str, default: int) -> int:
 @dataclass(frozen=True)
 class Config:
     threshold: int    # D9: 미압축 원본 합이 이 값을 넘으면 자동 Compact
-    keep: int         # 02: 최신 연속 원본을 이만큼 원본으로 남긴다
+    keep: int         # 전체 프로젝트의 보존 토큰 상한
+    keep_per_project: int  # 프로젝트마다 최신 연속 원본을 이만큼 남긴다
     settle_hours: int  # D9: 정착 구간
     chunk: int        # D20: 조각 입력 한도. 조각+지시문+출력 ≤ 요약 모델 컨텍스트 절반
     timeout: int
     command: list
     retry_hours: float  # 02 표 우선순위 3: 보류 뒤 재시도 대기
+    period: int = 1024       # D32 ②: 이번 구간 요약 상한
+    project_limit: int = 4096  # D32 ②: 이어 붙인 본문이 넘으면 오래된 구간을 다시 줄인다
+    min_project: int = 2000  # 대상이 이보다 작은 프로젝트는 (기타)로 묶는다(호출 수·요약이 원본보다 긴 문제)
+    first_min: int = 20_000
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -113,11 +150,16 @@ class Config:
         return cls(
             threshold=_env_int("MNEME_COMPACT_THRESHOLD", 400_000),
             keep=_env_int("MNEME_COMPACT_KEEP", 40_000),
+            keep_per_project=_env_int("MNEME_COMPACT_KEEP_PER_PROJECT", 8_000),
             settle_hours=_env_int("MNEME_COMPACT_SETTLE_HOURS", 24),
             chunk=_env_int("MNEME_COMPACT_CHUNK_TOKENS", context // 2 - reserve),
             timeout=_env_int("MNEME_SUMMARIZER_TIMEOUT", 600),
             command=shlex.split(command) if command else DEFAULT_SUMMARIZER,
             retry_hours=float(os.environ.get("MNEME_COMPACT_RETRY_HOURS") or 6),
+            period=_env_int("MNEME_COMPACT_PERIOD_TOKENS", 1024),
+            project_limit=_env_int("MNEME_COMPACT_PROJECT_TOKENS", 4096),
+            min_project=_env_int("MNEME_COMPACT_MIN_PROJECT_TOKENS", 2000),
+            first_min=_env_int("MNEME_FIRST_COMPACT_MIN", 20_000),
         )
 
 
@@ -234,32 +276,45 @@ def _pieces(rows: list[dict], limit: int) -> list[str]:
     return chunks
 
 
-def _final_parse(source_tokens: int, previous_work_style: str | None = None):
-    def parse(text: str) -> dict:
-        value, decoder, start = None, json.JSONDecoder(), text.find("{")
-        while start >= 0:  # 앞뒤 설명문·코드 울타리가 있어도 summary를 담은 첫 객체를 찾는다
-            try:
-                candidate, _ = decoder.raw_decode(text, start)
-            except ValueError:
-                candidate = None
-            if isinstance(candidate, dict) and isinstance(candidate.get("summary"), str):
-                value = candidate
-                break
-            start = text.find("{", start + 1)
+def _json_object(text: str, key: str) -> dict | None:
+    """앞뒤 설명문·코드 울타리가 있어도 key를 문자열로 담은 첫 JSON 객체를 찾는다."""
+    decoder, start = json.JSONDecoder(), text.find("{")
+    while start >= 0:
+        try:
+            candidate, _ = decoder.raw_decode(text, start)
+        except ValueError:
+            candidate = None
+        if isinstance(candidate, dict) and isinstance(candidate.get(key), str):
+            return candidate
+        start = text.find("{", start + 1)
+    return None
+
+
+def _final_parse(source_tokens: int, limit: int = 1024):
+    def parse(text: str) -> str:
+        value = _json_object(text, "summary")
         if value is None:
             raise Held("summary_unparsable")
         summary = value["summary"].strip()
-        work_style = value.get("work_style")
-        work_style = work_style.strip() if isinstance(work_style, str) else ""
         if not summary:
             raise Held("summary_empty")
-        if tokens(summary) > SUMMARY_LIMIT:
+        if tokens(summary) > limit:
             raise Held("summary_too_long")
         if _stored_tokens(summary) >= source_tokens:
             raise Held(NOT_SHORTER)  # 입력이 작은 것: 시간이 아니라 대상이 늘면 다시 시도한다
+        return summary
+    return parse
+
+
+def _style_parse(previous: str | None):
+    def parse(text: str) -> str | None:
+        value = _json_object(text, "work_style")
+        if value is None:
+            raise Held("work_style_unparsable")
+        work_style = value["work_style"].strip()
         if len(work_style.encode()) > WORK_STYLE_LIMIT:
             raise Held("work_style_too_long")
-        return {"summary": summary, "work_style": work_style or previous_work_style}
+        return work_style or previous
     return parse
 
 
@@ -268,27 +323,29 @@ def _partial(text: str) -> str:
     return text if tokens(text) <= PARTIAL_LIMIT else text[:PARTIAL_LIMIT // 2]
 
 
-def _summary_input(config: Config, rows: list[dict], previous: list[dict]):
-    prior = "<previous>\n"
-    for summary in previous:
-        prior += f'- {summary["content"]}\n'
-        if summary["work_style"]:
-            prior += f'  work_style: {summary["work_style"]}\n'
-    prior += "</previous>\n"
+def _summary_input(config: Config, rows: list[dict], head: str, prior: str):
     output_rule = _OUTPUT_RULE if any(row.get("outputs") for row in rows) else ""
-    budget = config.chunk - tokens(FINAL_PROMPT + output_rule + prior + "<records>\n</records>\n")
+    budget = config.chunk - tokens(head + output_rule + prior + "<records>\n</records>\n")
     if budget <= 0:
         raise Held("summarizer_context_too_small")
-    return _pieces(rows, budget), prior, output_rule, budget
+    return _pieces(rows, budget), output_rule, budget
 
 
-def summarize(config: Config, rows: list[dict], previous: list[dict]) -> dict:
-    """map-reduce(D9·D20). rows는 오래된 순, previous는 이전 summary."""
-    source_tokens = sum(r["token_count"] for r in rows)
-    chunks, prior, output_rule, budget = _summary_input(config, rows, previous)
-    previous_work_style = next((row["work_style"] for row in reversed(previous) if row["work_style"]), None)
-    final_prompt = FINAL_PROMPT + output_rule
-    parse = _final_parse(source_tokens, previous_work_style)
+def _project_input(label: str, previous: dict | None) -> tuple[str, str]:
+    head = FINAL_PROMPT + f"프로젝트: {json.dumps(label, ensure_ascii=False)}\n"
+    return head, "<previous>\n" + (previous["content"] + "\n" if previous else "") + "</previous>\n"
+
+
+def _style_input(rows: list[dict], previous: str | None) -> tuple[list[dict], str]:
+    """D32 ③: 작업 방식 지침 입력에서는 orchestrator를 뺀다."""
+    rows = sorted((r for r in rows if r["actor"] != "orchestrator"), key=lambda r: (r["created_at"], r["id"]))
+    return rows, "<previous>\n" + (f"work_style: {previous}\n" if previous else "") + "</previous>\n"
+
+
+def _map_reduce(config: Config, rows: list[dict], head: str, prior: str, parse):
+    """map-reduce(D9·D20). rows는 오래된 순."""
+    chunks, output_rule, budget = _summary_input(config, rows, head, prior)
+    final_prompt = head + output_rule
     if len(chunks) == 1:
         return _retry(config, final_prompt + prior + "<records>\n" + chunks[0] + "</records>\n", parse)
     map_prompt = MAP_PROMPT + output_rule
@@ -308,45 +365,179 @@ def summarize(config: Config, rows: list[dict], previous: list[dict]) -> dict:
             raise Held("summarizer_context_too_small")  # 두 건을 담을 수 없는 설정
         partials = [
             _partial(_retry(config, MERGE_PROMPT + "<partials>\n"
-                   + "".join(f"<partial>\n{p}\n</partial>\n" for p in group) + "</partials>\n")
-)
+                   + "".join(f"<partial>\n{p}\n</partial>\n" for p in group) + "</partials>\n"))
             for group in groups
         ]
 
 
+def _append(config: Config, previous: str | None, period: str, section: str) -> str:
+    """D32 ②: 이전 본문 아래에 이번 구간을 붙인다. 상한을 넘을 때만 이전 구간(오래된 쪽)을 다시 줄인다."""
+    section = f"### {period}\n{section}"
+    if tokens(section) > config.project_limit:
+        raise Held("summary_too_long")  # 최신 구간 자체가 한도에 못 들어간다
+    if not previous:
+        return section
+    body = previous + "\n\n" + section
+    if tokens(body) <= config.project_limit:
+        return body
+    room = config.project_limit - tokens("\n\n" + section)
+    if room <= 0:
+        raise Held("summary_too_long")
+    condensed = _retry(config, CONDENSE_PROMPT + f"한도: {room}토큰\n<previous>\n{previous}\n</previous>\n").strip()
+    if not condensed or tokens(condensed) > room:
+        raise Held("summary_too_long")
+    return condensed + "\n\n" + section
+
+
+def _scope(rows: list[dict], *carried: dict | None) -> set:
+    """summary 내용이 나온 세션들. 이어 받은 이전 summary·지침이 여러 세션(None)이면 None이 들어간다."""
+    return {r["session_id"] for r in rows} | {row["session_id"] for row in carried if row is not None}
+
+
+def summarize(config: Config, groups: dict, prior: dict, style_row: dict | None):
+    """프로젝트마다 이번 구간을 요약해 이어 붙이고, orchestrator를 뺀 입력으로 작업 방식 지침을 갱신한다.
+
+    요약이 원본보다 짧지 않은 프로젝트는 이번 회차에서 빼고 원본으로 남긴다. 모두 빠지면 보류한다.
+    summary는 내용이 나온 세션이 하나일 때만 그 세션에 묶고, 아니면 multi_session으로 세션 전용 조회에서 뺀다.
+    """
+    previous_style = style_row["work_style"] if style_row else None
+    done = []
+    for label, rows in groups.items():
+        before = prior.get(label)
+        head, previous = _project_input(label, before)
+        try:
+            section = _map_reduce(config, rows, head, previous,
+                                  _final_parse(sum(r["token_count"] for r in rows), config.period))
+        except Held as held:
+            if str(held) != NOT_SHORTER:
+                raise
+            continue
+        dates = sorted(r["work_date"] for r in rows)
+        done.append({"project": label, "rows": rows, "supersedes": [before["id"]] if before else [],
+                     "content": _append(config, before and before["content"], f"{dates[0]}~{dates[-1]}", section),
+                     "scope": _scope(rows, before)})
+    if not done:
+        raise Held(NOT_SHORTER)
+    rows, previous = _style_input([r for item in done for r in item["rows"]], previous_style)
+    style = _map_reduce(config, rows, STYLE_PROMPT, previous, _style_parse(previous_style)) if rows else previous_style
+    if style:  # 지침은 첫 summary에 싣는다. 지침의 출처 세션까지 그 summary의 범위에 넣는다.
+        done[0]["scope"] |= _scope(rows, style_row if previous_style else None)
+    for item in done:
+        item["multi_session"] = len(item["scope"]) != 1 or None in item["scope"]
+    return done, style
+
+
 # ---- 대상 고정 ----
 
-def _plan(db, config: Config, *, auto: bool, force: bool):
-    rows = [dict(zip(("id", "created_at", "actor", "session_id", "content", "token_count"), row)) for row in db.execute(
-        """SELECT id, created_at, actor, session_id, content, token_count FROM records
-           WHERE kind='record' AND compacted=0 ORDER BY created_at DESC, id DESC""")]
+def _short(text: str) -> str:
+    """D32 ③: orchestrator 원본은 첫 줄(최대 200자)만 남겨 작업 흐름만 넣는다."""
+    return (text.strip().splitlines() or [text])[0][:SHORT_CHARS]
+
+
+def _plan(db, config: Config, root: Path, local: Path, number: int, *, auto: bool, force: bool):
+    rows = [dict(zip(("id", "created_at", "actor", "session_id", "content", "token_count", "project", "work_date"),
+                     row)) for row in db.execute(
+        f"""SELECT id, created_at, actor, session_id, content, token_count, project, work_date FROM records
+           WHERE kind='record' AND compacted=0 AND {store.visible(db)} ORDER BY created_at DESC, id DESC""")]
+    raw_total = sum(row["token_count"] for row in rows)
+    for row in rows:
+        if row["actor"] == "orchestrator":  # 자동 기준도 줄인 양으로 센다
+            row["content"] = _short(row["content"])
+            row["token_count"] = _stored_tokens(row["content"])
     total = sum(r["token_count"] for r in rows)
-    if auto and total <= config.threshold:
+    first = auto and bool(rows) and raw_total >= config.first_min and not _has_summary(db, root, local, number)
+    if auto and not first and total <= config.threshold:
         return total, "below_threshold"
     if force:
         targets = rows
     else:
-        kept = used = 0
-        while kept < len(rows) and used + rows[kept]["token_count"] <= config.keep:
-            used += rows[kept]["token_count"]
-            kept += 1
         cutoff = (datetime.now(UTC) - timedelta(hours=config.settle_hours)).isoformat(
             timespec="milliseconds").replace("+00:00", "Z")
-        targets = [r for r in rows[kept:] if r["created_at"] < cutoff]
+        remaining = {}
+        if first:
+            # Leave older originals eligible even when a project fits inside its full budget.
+            project_totals = {}
+            for row in rows:
+                project = row["project"] or OTHER
+                project_totals[project] = project_totals.get(project, 0) + row["token_count"]
+            remaining = {project: min(config.keep_per_project, size // 2) for project, size in project_totals.items()}
+        kept = {}
+        kept_total = 0
+        for row in rows:
+            project = row["project"] or OTHER
+            budget = remaining.get(project, config.keep_per_project)
+            if row["token_count"] <= budget:
+                remaining[project] = budget - row["token_count"]
+                kept.setdefault(project, []).append(row)
+                kept_total += row["token_count"]
+            else:
+                remaining[project] = -1  # Keep only the newest contiguous records in each project.
+        # Projects were encountered newest first. Trim the oldest record of the least recent project first.
+        for project_rows in reversed(kept.values()):
+            if kept_total <= config.keep:
+                break
+            while project_rows and kept_total > config.keep:
+                kept_total -= project_rows.pop()["token_count"]
+        kept_ids = {row["id"] for project_rows in kept.values() for row in project_rows}
+        targets = [row for row in rows if row["id"] not in kept_ids and row["created_at"] < cutoff]
     if not targets:
         return total, "no_settled_targets"
-    # 이벤트 한 줄이 ingest 상한을 넘지 않게 회차당 대상 수를 묶는다. 남은 것은 다음 회차에(오래된 것부터).
-    return total, targets[::-1][:MAX_TARGETS]
+    return total, targets[::-1]
+
+
+def _groups(rows: list[dict], config: Config, own=()) -> dict[str, list[dict]]:
+    """D32 ①⑥: 대상 원본을 프로젝트별로 나눈다(없으면 (기타)).
+
+    작은 프로젝트는 (기타)로 묶는다. 단 own(유효한 자기 summary가 있는 프로젝트)은 작아도 자기 summary에 잇는다.
+    """
+    by_project = {}
+    for row in rows:
+        by_project.setdefault(row["project"] or OTHER, []).append(row)
+    groups = {}
+    for label, members in by_project.items():
+        if label not in own and sum(r["token_count"] for r in members) < config.min_project:
+            label = OTHER
+        groups.setdefault(label, []).extend(members)
+    # 이벤트 한 줄이 ingest 상한을 넘지 않게 프로젝트당 대상 수를 묶는다. 남은 것은 다음 회차에(오래된 것부터).
+    return {label: sorted(members, key=lambda r: (r["created_at"], r["id"]))[:MAX_TARGETS]
+            for label, members in sorted(groups.items())}
+
+
+def _labels(rows: list[dict]) -> set[str]:
+    return {row["project"] or OTHER for row in rows}
+
+
+def _targets(groups: dict) -> list[dict]:
+    return sorted((r for rows in groups.values() for r in rows), key=lambda r: (r["created_at"], r["id"]))
 
 
 def _previous(db, *, legacy_style=False) -> list[dict]:
     """이 DB의 아직 대체되지 않은 summary. 새 summary가 이를 반영하고 supersedes로 대체한다(D19)."""
     style_column = "NULL" if legacy_style else "work_style"
-    rows = db.execute(f"SELECT id, content, {style_column}, supersedes FROM records WHERE kind='summary' "
-                      "ORDER BY compact_no, created_at, id").fetchall()
-    replaced = {i for _, _, _, ids in rows if ids for i in ids.split(",")}
-    return [{"id": ident, "content": content, "work_style": work_style}
-            for ident, content, work_style, _ in rows if ident not in replaced]
+    rows = db.execute(f"SELECT id, content, {style_column}, supersedes, project, session_id FROM records "
+                      "WHERE kind='summary' ORDER BY compact_no, created_at, id").fetchall()
+    replaced = {i for _, _, _, ids, _, _ in rows if ids for i in ids.split(",")}
+    return [{"id": ident, "content": content, "work_style": work_style, "project": project, "session_id": session}
+            for ident, content, work_style, _, project, session in rows if ident not in replaced]
+
+
+def _by_project(previous: list[dict]) -> dict:
+    """프로젝트별 최신 유효 summary. project가 없는 옛 summary(D32 전 전체 요약)는 이어 붙이지 않는다."""
+    return {row["project"]: row for row in previous if row["project"]}
+
+
+def _latest_style(previous: list[dict]) -> dict | None:
+    """작업 방식 지침을 실은 최신 유효 summary(지침의 세션 범위를 함께 넘긴다)."""
+    return next((row for row in reversed(previous) if row["work_style"]), None)
+
+
+def _prior(root: Path, number: int, previous: list[dict], labels, **options) -> tuple[dict, dict | None]:
+    """이 DB에 없는 프로젝트의 이전 summary와 작업 방식 지침은 직전 DB에서 이어받는다."""
+    own, style = _by_project(previous), _latest_style(previous)
+    if number and (not previous or any(label not in own for label in labels)):
+        archived = _archived_previous(root, number, **options)
+        own, style = {**_by_project(archived), **own}, style or _latest_style(archived)
+    return own, style
 
 
 def _archived_previous(root: Path, number: int, *, recovery_local: Path | None = None) -> list[dict]:
@@ -366,11 +557,21 @@ def _archived_previous(root: Path, number: int, *, recovery_local: Path | None =
                         and not _archive_pending(root, recovery_local, number - 1)):
                     continue
                 columns = {row[1] for row in db.execute("PRAGMA table_info(records)")}
-                return _previous(db, legacy_style="style" in columns and "work_style" not in columns)[-1:]
+                return _previous(db, legacy_style="style" in columns and "work_style" not in columns)
         except (OSError, ValueError, sqlite3.Error):
             continue
     print(f"mneme compact: warning: backfill_snapshot_unavailable ({shared.name})", file=sys.stderr)
-    return []
+    # 이어 붙일 이전 summary를 모른 채 돌면 사슬이 끊기고 작은 프로젝트가 (기타)로 잘못 묶인다. 시간 대기 뒤 다시 본다.
+    raise Held("previous_snapshot_unavailable")
+
+
+def _has_summary(db, root: Path, local: Path, number: int) -> bool:
+    if _previous(db):
+        return True
+    try:
+        return any(_archived_previous(root, n, recovery_local=local) for n in range(number, 0, -1))
+    except Held:
+        return True  # A missing archive cannot establish that this would be the first compact.
 
 
 def _archive_pending(root: Path, local: Path, number: int) -> bool:
@@ -390,8 +591,9 @@ def _attach_outputs(db, rows: list[dict]) -> None:
     for row in rows:
         first_by_session.setdefault(row["session_id"], row)
     start, = db.execute(
-        """SELECT max(created_at) FROM records WHERE summary_id = (
-               SELECT id FROM records WHERE kind='summary' ORDER BY compact_no DESC LIMIT 1
+        """SELECT max(created_at) FROM records WHERE summary_id IN (
+               SELECT id FROM records WHERE kind='summary'
+                 AND compact_no = (SELECT max(compact_no) FROM records WHERE kind='summary')
            )"""
     ).fetchone()
     for session, root, path, edits, deleted_at in db.execute(
@@ -519,7 +721,7 @@ def _precheck(config: Config, root: Path, local: Path, number: int, device_id: s
         count, limit = db.execute("SELECT compact_count, max_compact FROM db_meta").fetchone()
         if count >= limit:
             return None
-        _, plan = _plan(db, config, auto=True, force=False)
+        _, plan = _plan(db, config, root, local, number, auto=True, force=False)
         return _waiting(config, local, number, plan)
 
 
@@ -553,10 +755,18 @@ def _heartbeat(check_writer, interval: float):
 # ---- 실행 ----
 
 def compact_once(*, auto=False, dry_run=False, force=False) -> tuple[dict, int]:
+    if auto and (capture_disabled() or os.environ.get("MNEME_COMPACT") == "off"):
+        return {"skipped": "disabled"}, 0
     config = Config.from_env()
     root = home.home().resolve()
     local = store.local_path(root, home.local_dir())
     local.mkdir(parents=True, exist_ok=True)
+    if auto and not dry_run:
+        try:
+            with lock.local_lock(local / "history-import.lock"):
+                pass  # A concurrent SessionStart may have skipped its own import while another runs.
+        except OSError:
+            return {"skipped": "history_import_running"}, 0
     with ExitStack() as stack:
         try:
             stack.enter_context(lock.local_lock(local / "compact.lock"))
@@ -580,25 +790,37 @@ def compact_once(*, auto=False, dry_run=False, force=False) -> tuple[dict, int]:
 def _dry_run(config, root, local, number, *, auto, force) -> dict:
     with _read_only(local, number) as db:
         count, limit = db.execute("SELECT compact_count, max_compact FROM db_meta").fetchone()
-        total, plan = _plan(db, config, auto=auto, force=force)
+        total, plan = _plan(db, config, root, local, number, auto=auto, force=force)
+        held = None
         if count < limit and not isinstance(plan, str):
-            previous = _previous(db)
-            if not previous and number:
-                previous = _archived_previous(root, number, recovery_local=local)
-            _attach_outputs(db, plan)
+            try:
+                prior, style = _prior(root, number, _previous(db), _labels(plan), recovery_local=local)
+            except Held as error:
+                held = str(error)
+            else:
+                groups = _groups(plan, config, prior)
+                _attach_outputs(db, _targets(groups))
     result = {"dry_run": True, "db_n": number, "uncompacted_tokens": total,
               "compact_count": count, "max_compact": limit}
     if count >= limit:
         result["skipped"] = "max_compact_reached"
     elif isinstance(plan, str):
         result["skipped"] = plan
+    elif held:
+        result["skipped"] = held
     else:
         try:
-            chunks = len(_summary_input(config, plan, previous)[0])
+            chunks = sum(len(_summary_input(config, rows, *_project_input(label, prior.get(label)))[0])
+                         for label, rows in groups.items())
+            style_rows, style_prior = _style_input(_targets(groups), style and style["work_style"])
+            if style_rows:
+                chunks += len(_summary_input(config, style_rows, STYLE_PROMPT, style_prior)[0])
         except Held as error:
             result["skipped"] = str(error)
         else:
-            result.update(targets=len(plan), target_tokens=sum(r["token_count"] for r in plan), chunks=chunks)
+            targets = _targets(groups)
+            result.update(targets=len(targets), target_tokens=sum(r["token_count"] for r in targets),
+                          projects=len(groups), chunks=chunks)
     return result
 
 
@@ -628,42 +850,49 @@ def _run(config, root, local, number, lease, check_lease, *, auto, force):
                 result["rollover"] = moved
             _record_status(local, result)
             return result, 0
-        total, plan = _plan(db, config, auto=auto, force=force)
+        total, plan = _plan(db, config, root, local, number, auto=auto, force=force)
         if auto and (skipped := _waiting(config, local, number, plan)):
             return skipped, 0  # 복구·전환을 마친 뒤 새 요약 직전에 대기 조건을 다시 본다
         if isinstance(plan, str):
             return {"skipped": plan}, 0
-        previous = _previous(db)
-        _attach_outputs(db, plan)
         try:
+            prior, style = _prior(root, number, _previous(db), _labels(plan))
+            groups = _groups(plan, config, prior)
+            _attach_outputs(db, _targets(groups))
             with _heartbeat(check_writer, max(1.0, lease.ttl / 6)):
-                prior = previous or (_archived_previous(root, number) if number else [])
-                result = summarize(config, plan, prior)
+                done, style = summarize(config, groups, prior, style)
         except Held as held:
             outcome = _held(config, str(held), number, total, _target_tokens(plan))
             _record_status(local, outcome)
             return outcome, 1
         check_writer()
+        # D32 ①: 한 회차의 프로젝트별 summary는 같은 compact_no를 쓴다. 이벤트는 프로젝트마다 한 줄.
         compact_no = (db.execute("SELECT max(compact_no) FROM records").fetchone()[0] or 0) + 1
-        meta = {"version": 1, "model": " ".join(config.command[:1]) or "unknown",
-                "prompt_version": PROMPT_VERSION}
-        if result["work_style"]:
-            meta["work_style"] = result["work_style"]
-        if previous:
-            meta["supersedes"] = [p["id"] for p in previous]
-        summary = {"id": uuid7(), "created_at": utc_now(), "content": result["summary"],
-                   "token_count": _stored_tokens(result["summary"]), "meta_json": meta}
-        event = ingest._new_event("compact", lease, number, compact_no=compact_no, summary=summary,
-                                  compacted=[r["id"] for r in plan])
-        if len(json.dumps(event, separators=(",", ":")).encode()) + 1 > MAX_LINE:
-            outcome = _held(config, "event_too_large", number, total, _target_tokens(plan))  # MAX_TARGETS로 막지만 마지막 확인
-            _record_status(local, outcome)
-            return outcome, 1
-        ingest._append_event(root, local, event, check_writer)  # D11: inbox에 먼저
-        store.apply_compact(db, event, check_writer=check_writer)
+        events = []
+        for item in done:
+            meta = {"version": 1, "model": " ".join(config.command[:1]) or "unknown",
+                    "prompt_version": PROMPT_VERSION, "project": item["project"]}
+            if style and not events:  # 지침은 회차의 첫 summary에 한 번 싣는다
+                meta["work_style"] = style
+            if item["supersedes"]:
+                meta["supersedes"] = item["supersedes"]
+            summary = {"id": uuid7(), "created_at": utc_now(), "content": item["content"],
+                       "token_count": _stored_tokens(item["content"]), "meta_json": meta}
+            extra = {"multi_session": True} if item["multi_session"] else {}
+            event = ingest._new_event("compact", lease, number, compact_no=compact_no, summary=summary,
+                                      compacted=[r["id"] for r in item["rows"]], **extra)
+            if len(json.dumps(event, separators=(",", ":")).encode()) + 1 > MAX_LINE:
+                outcome = _held(config, "event_too_large", number, total, _target_tokens(plan))  # MAX_TARGETS로 막지만 마지막 확인
+                _record_status(local, outcome)
+                return outcome, 1
+            events.append(event)
+        for event in events:
+            ingest._append_event(root, local, event, check_writer)  # D11: inbox에 먼저
+        for event in events:
+            store.apply_compact(db, event, check_writer=check_writer)
         store.publish(db, number, root, local, check_writer=check_writer)
-        outcome = {"db_n": number, "compact_no": compact_no, "summary_id": summary["id"],
-                   "compacted": len(plan)}
+        outcome = {"db_n": number, "compact_no": compact_no, "summary_id": events[0]["summary"]["id"],
+                   "summaries": len(events), "compacted": sum(len(e["compacted"]) for e in events)}
         # 02: 발행 직후 크기·횟수를 다시 판정한다.
         if (moved := rollover.maybe_rollover(db, root, local, number, lease, check_lease)) is not None:
             outcome["rollover"] = moved

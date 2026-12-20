@@ -48,6 +48,7 @@ def _chatgpt():
         _node(u(8), u(7), "user", "숨김", is_visually_hidden_from_conversation=True),
     ])
     return [{"id": "conv-1", "conversation_id": "conv-1", "create_time": 1767225600.0,
+             "title": "Synthetic ChatGPT conversation title",
              "mapping": nodes, "current_node": u(8)}]
 
 
@@ -97,6 +98,7 @@ def test_import_records_redacts_and_reimport_keeps_ids(storage, tmp_path):
     assert {r["source"] for r in records} == {"web"} and {r["actor"] for r in records} == {"user"}
     assert records[0]["meta_json"]["via"] == "export"
     assert records[0]["meta_json"]["agent"] == {"name": "chatgpt"}
+    assert all("project" not in row["meta_json"] for row in records)
     again = exports.import_export(path, "chatgpt")
     assert (again["accepted"], again["duplicate"]) == (0, 2)
     assert len(_inbox(root)) == 2
