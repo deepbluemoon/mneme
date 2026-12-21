@@ -258,7 +258,7 @@ def test_agy_transcript_precedence_and_history_only_fallback(agy, capsys):
         _user(" <local-command>injected", 8),
         None,
     ])
-    with path.open("a") as stream:
+    with path.open("a", encoding="utf-8") as stream:
         stream.write('{"type":"USER_INPUT"')
     stats = _run(capsys)
     assert (stats["accepted"], stats["duplicate"], stats["skipped"], stats["errors"]) == (4, 1, 2, 0)
@@ -324,7 +324,7 @@ def test_agy_keeps_both_inputs_when_truncated_prefix_repeats(agy, capsys, revers
     if reversed_log:
         path.write_text(json.dumps(bar) + "\n" + json.dumps(foo) + "\n", encoding="utf-8")
     else:
-        with path.open("a") as stream:
+        with path.open("a", encoding="utf-8") as stream:
             stream.write(json.dumps(bar) + "\n")
     stats = _run(capsys)
     assert (stats["accepted"], stats["duplicate"]) == (1, 1)

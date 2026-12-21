@@ -140,13 +140,13 @@ def test_setup_persists_first_language_and_accepts_an_explicit_change(trees, mon
     monkeypatch.setenv("LC_ALL", "ko_KR.UTF-8")
     assert resolve_language() == "ko"
     path = local / "setup.json"
-    assert json.loads(path.read_text())["lang"] == "ko"
+    assert json.loads(path.read_text(encoding="utf-8"))["lang"] == "ko"
 
     monkeypatch.setenv("LC_ALL", "en_US.UTF-8")
     assert main(["setup", "--json"]) == 0
     assert resolve_language() == "ko"
     assert main(["setup", "--json", "--lang", "en"]) == 0
-    assert json.loads(path.read_text()) == {"skip": [], "lang": "en"}
+    assert json.loads(path.read_text(encoding="utf-8")) == {"skip": [], "lang": "en"}
     assert resolve_language() == "en"
     capsys.readouterr()
 
@@ -206,7 +206,7 @@ def test_temporary_override_is_never_saved(trees, monkeypatch, capsys):
     assert resolve_language() == "en"
     monkeypatch.setenv("MNEME_LANG", "invalid")
     assert resolve_language() == "ko"
-    assert json.loads(path.read_text())["lang"] == "ko"
+    assert json.loads(path.read_text(encoding="utf-8"))["lang"] == "ko"
     capsys.readouterr()
 
 
@@ -250,7 +250,7 @@ def test_cursor_imports_from_snapshot_with_wal(trees, monkeypatch, capsys):
     path.parent.mkdir(parents=True)
     workspace = root / "workspaceStorage/workspace/workspace.json"
     workspace.parent.mkdir(parents=True)
-    workspace.write_text('{"folder":"file:///tmp/example%20project"}')
+    workspace.write_text('{"folder":"file:///tmp/example%20project"}', encoding="utf-8")
     stamp = 1767323045000
     with closing(sqlite3.connect(path)) as writer:
         writer.execute("PRAGMA journal_mode=WAL")
@@ -322,9 +322,8 @@ def test_cursor_warns_when_snapshot_retries_run_out(trees, monkeypatch, capsys):
 def test_cursor_composer_time_deduplicates_against_existing_hook(trees, monkeypatch, capsys):
     source, home, local = trees
     monkeypatch.setenv("MNEME_LIVE_INGEST", "off")
-    monkeypatch.setattr(sys, "stdin", io.StringIO('{"conversation_id":"session","prompt":"live input"}'))
-    assert main(["hook", "cursor", "user-prompt-submit"]) == 0
-    capsys.readouterr()
+    subprocess.run([sys.executable, "-m", "mneme.cli", "hook", "cursor", "user-prompt-submit"],
+                   input=b'{"conversation_id":"session","prompt":"live input"}', capture_output=True, check=True)
     assert ingest_once()["ingested"] == 1
     # Simulate a work DB and published snapshot written before timestamp_source existed.
     for directory in (local, home):
@@ -382,17 +381,16 @@ def test_cursor_hook_dry_run_and_capture(trees, monkeypatch, capsys):
     assert handler["failClosed"] is False
     assert not config.parent.exists() and not local.exists()
     config.parent.mkdir()
-    config.write_text(json.dumps(settings))
+    config.write_text(json.dumps(settings), encoding="utf-8")
     assert main(["status", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["capture"]["cursor"] == "active"
     monkeypatch.setenv("MNEME_LIVE_INGEST", "off")
     command = shlex.split(handler["command"])[1:]
     for prompt in ("<environment_context>test", "live input"):
-        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({
-            "conversation_id": "session", "workspace_roots": ["/tmp/example"], "prompt": prompt,
-        })))
-        assert main(command) == 0
-        assert json.loads(capsys.readouterr().out) == {"continue": True}
+        payload = {"conversation_id": "session", "workspace_roots": ["/tmp/example"], "prompt": prompt}
+        result = subprocess.run([sys.executable, "-m", "mneme.cli", *command], input=json.dumps(payload).encode(),
+                                capture_output=True, check=True)
+        assert json.loads(result.stdout) == {"continue": True}
     row, = _records(home)
     assert (row["content"], row["actor"], row["source"], row["session_id"]) == (
         "live input", "unknown", "app", "cursor:session",
@@ -429,7 +427,7 @@ def test_setup_declined(trees, monkeypatch, capsys, lang, start, compaction, hea
     assert "Found with unsupported history" not in output and "찾았지만 미지원" not in output
     assert ("about 1 path)" if lang == "en" else "경로 약 1개") in output
     assert not home.exists()
-    assert json.loads((local / "setup.json").read_text())["declined"]
+    assert json.loads((local / "setup.json").read_text(encoding="utf-8"))["declined"]
 
 
 def test_interactive_setup_without_answer_leaves_consent_undecided(trees, monkeypatch, capsys):
@@ -437,13 +435,13 @@ def test_interactive_setup_without_answer_leaves_consent_undecided(trees, monkey
     path = local / "setup.json"
     local.mkdir()
     original = '{"skip":[],"lang":"en"}'
-    path.write_text(original)
+    path.write_text(original, encoding="utf-8")
     stdin = io.StringIO("\n")
     monkeypatch.setattr(stdin, "isatty", lambda: True)
     monkeypatch.setattr(sys, "stdin", stdin)
     assert main(["setup"]) == 0
     assert "mneme setup --yes" in capsys.readouterr().out
-    assert path.read_text() == original
+    assert path.read_text(encoding="utf-8") == original
 
 
 @pytest.mark.skipif(os.name == "nt", reason="SessionStart command uses POSIX shell")
@@ -475,7 +473,7 @@ def test_noninteractive_setup_leaves_session_start_import_enabled(trees, monkeyp
 
     run("SessionStart", {"session_id": SESSION})
     assert [entry["content"] for entry in _records(home) if "content" in entry] == ["synthetic old prompt"]
-    assert json.loads((local / "setup.json").read_text())["via"] == "install"
+    assert json.loads((local / "setup.json").read_text(encoding="utf-8"))["via"] == "install"
 
 
 @pytest.mark.parametrize("decision", ["declined", "history_off", "capture_off"])
@@ -504,9 +502,9 @@ def test_incremental_skips_history_when_disabled(trees, monkeypatch, capsys, dec
     assert json.loads(output.out) == {}
     assert not root.exists()
     if decision == "declined":
-        assert json.loads(path.read_text()) == {**json.loads(original), "lang": "en"}
+        assert json.loads(path.read_text(encoding="utf-8")) == {**json.loads(original), "lang": "en"}
     elif decision == "history_off":
-        assert json.loads(path.read_text()) == {
+        assert json.loads(path.read_text(encoding="utf-8")) == {
             "skip": [], "via": "install", "declined": True, "consented_at": None, "lang": "en",
         }
         monkeypatch.delenv("MNEME_IMPORT_HISTORY")
@@ -522,12 +520,12 @@ def test_first_incremental_records_install_consent_and_imports(trees, capsys, mo
     if language_saved_first:
         monkeypatch.delenv("MNEME_LANG")
         assert resolve_language() == "en"
-        assert json.loads((local / "setup.json").read_text()) == {"skip": [], "lang": "en"}
+        assert json.loads((local / "setup.json").read_text(encoding="utf-8")) == {"skip": [], "lang": "en"}
     transcript = source.parent / ".claude/projects/project/history.jsonl"
     _write(transcript, [_claude("first history record")])
     assert main(["import", "--all", "--incremental"]) == 0
     assert json.loads(capsys.readouterr().out)["claude-code"]["accepted"] == 1
-    config = json.loads((local / "setup.json").read_text())
+    config = json.loads((local / "setup.json").read_text(encoding="utf-8"))
     assert config["via"] == "install" and config["skip"] == [] and not config["declined"]
     assert config["lang"] == "en"
     assert datetime.fromisoformat(config["consented_at"]) <= datetime.now(UTC)
@@ -575,7 +573,7 @@ def test_setup_ingests_and_incremental_respects_skip(trees, capsys):
     assert set(setup["imports"]) == {"claude-code"}
     assert setup["imports"]["claude-code"]["accepted"] == 1
     assert setup["ingest"]["ingested"] == 1
-    config = json.loads((local / "setup.json").read_text())
+    config = json.loads((local / "setup.json").read_text(encoding="utf-8"))
     assert config["skip"] == ["codex"]
     assert config["declined"] is False
     assert datetime.fromisoformat(config["consented_at"]) <= datetime.now(UTC)
@@ -835,7 +833,7 @@ def test_reimports_skip_existing_transcripts_before_and_after_ingest(trees, caps
     assert int.from_bytes(uuid.UUID(ids[0]).bytes[:6], "big") == 1767323045123
     assert ids[0] == "019b7ca9-8d03-7b24-93b6-79949e39e0da"
     assert records[0]["content"] == "[REDACTED:openai_key]"
-    assert fake_key not in next((home / "inbox").glob("*/*.jsonl")).read_text()
+    assert fake_key not in next((home / "inbox").glob("*/*.jsonl")).read_text(encoding="utf-8")
     stats = ingest_once()
     assert (stats["ingested"], stats["duplicate"], stats["quarantined"]) == (2, 0, 0)
     with closing(sqlite3.connect(home / "agent0.db")) as db:
@@ -1247,7 +1245,7 @@ def test_vscode_chat_import_json_and_incremental_log(trees, capsys):
     workspace = root / "work"
     chat = workspace / "chatSessions"
     chat.mkdir(parents=True)
-    (workspace / "workspace.json").write_text('{"folder":"file:///Users/fake/My%20Project"}')
+    (workspace / "workspace.json").write_text('{"folder":"file:///Users/fake/My%20Project"}', encoding="utf-8")
 
     def request(text, ident, offset=0):
         return {"requestId": ident, "timestamp": 1767323045123 + offset, "message": {"text": text}}
@@ -1255,7 +1253,7 @@ def test_vscode_chat_import_json_and_incremental_log(trees, capsys):
     snapshot = {"sessionId": SESSION, "version": 3, "requests": [request("first turn", "request_1")]}
     (chat / "session.json").write_text(json.dumps({
         **snapshot, "requests": [request("outdated first turn", "request_1")],
-    }))
+    }), encoding="utf-8")
     log = chat / "session.jsonl"
     _write(log, [
         {"kind": 0, "v": snapshot},
@@ -1265,9 +1263,9 @@ def test_vscode_chat_import_json_and_incremental_log(trees, capsys):
         {"kind": 1, "k": ["requests", 1, "message", "text"], "v": "second turn"},
         {"kind": 3, "k": ["requests", 1, "response"]},
     ])
-    with log.open("a") as stream:
+    with log.open("a", encoding="utf-8") as stream:
         stream.write('{"kind":2,"k":["requests"],"v":[')
-    (chat / "future.json").write_text(json.dumps({**snapshot, "version": 4}))
+    (chat / "future.json").write_text(json.dumps({**snapshot, "version": 4}), encoding="utf-8")
     _write(chat / "future.jsonl", [{"kind": 0, "v": {**snapshot, "version": 4}}])
     _write(chat / "unknown.jsonl", [{"kind": 0, "v": snapshot}, {"kind": 99, "k": ["requests"]}])
 
@@ -1300,7 +1298,7 @@ def test_copilot_import_filters_initial_prompt_and_future_sessions(trees, capsys
         user,
         {**user, "data": {"content": "  <environment_context>injected"}},
     ])
-    with events.open("a") as stream:
+    with events.open("a", encoding="utf-8") as stream:
         stream.write('{"type":"user.message"')
     _write(root / "future" / "events.jsonl", [{**start, "data": {"version": 2}}, user])
     with pytest.warns(UserWarning, match="copilot-cli: unsupported"):

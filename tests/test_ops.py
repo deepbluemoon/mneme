@@ -30,7 +30,7 @@ def storage(tmp_path, monkeypatch):
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     monkeypatch.setenv("MNEME_HOME", str(root))
     monkeypatch.setenv("MNEME_LOCAL", str(local))
-    monkeypatch.setenv("MNEME_SUMMARIZER", f"{sys.executable} {script}")
+    monkeypatch.setenv("MNEME_SUMMARIZER", f'"{sys.executable}" -X utf8 "{script}"')
     monkeypatch.delenv("MNEME_CAPTURE", raising=False)
     return root, local
 
@@ -56,7 +56,7 @@ def _history(root, capsys):
     ingest_once()
     assert main(["compact", "--force"]) == 0
     _write(root, 200, 3, "2026-01-03")
-    with (root / "inbox" / "test-device" / "2026-01-03.jsonl").open("a") as file:
+    with (root / "inbox" / "test-device" / "2026-01-03.jsonl").open("a", encoding="utf-8") as file:
         file.write("{broken\n")
     ingest_once()
     capsys.readouterr()
@@ -78,8 +78,8 @@ def test_rebuild_skips_previously_compacted_injected_records(storage, capsys, tm
     _write(root, 1, 6, day)
     path = root / "inbox" / "test-device" / f"{day}.jsonl"
     records = [dict(json.loads(line), session_id="cc:test", content="<task-notification>" + "x" * 50)
-               for line in path.read_text().splitlines()]
-    path.write_text("".join(json.dumps(record) + "\n" for record in records))
+               for line in path.read_text(encoding="utf-8").splitlines()]
+    path.write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
     with monkeypatch.context() as legacy:
         legacy.setattr(ingest, "PREFIXES", {})
         assert ingest_once()["ingested"] == len(records)
@@ -146,7 +146,7 @@ def test_diagnostic_rebuild_quarantines_damaged_batch_in_output(storage, capsys,
     assert code == 0 and out["quarantined"] == 1
     assert not (local / "quarantine").exists()
     marker, = (target / "quarantine").glob("*.json")
-    assert json.loads(marker.read_text())["path"] == batch.relative_to(root).as_posix()
+    assert json.loads(marker.read_text(encoding="utf-8"))["path"] == batch.relative_to(root).as_posix()
 
 
 def test_rebuild_apply_restores_lost_work_db(storage, capsys):
@@ -246,7 +246,7 @@ def test_doctor_reads_retention_and_leftovers(storage, capsys, monkeypatch):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", "~/custom-claude")
     settings = ops.Path.home() / "custom-claude" / "settings.json"
     settings.parent.mkdir(parents=True)
-    settings.write_text(json.dumps({"cleanupPeriodDays": 365}))
+    settings.write_text(json.dumps({"cleanupPeriodDays": 365}), encoding="utf-8")
     root.mkdir()
     (root / ".tmp-agent0.db").touch()
     (root / "agent0.db-journal").touch()
@@ -254,7 +254,7 @@ def test_doctor_reads_retention_and_leftovers(storage, capsys, monkeypatch):
     states = {c["check"]: c for c in checks}
     assert states["claude_code_retention"]["status"] == "ok"
     assert states["sync_leftovers"]["status"] == "warn"
-    assert settings.read_text() == json.dumps({"cleanupPeriodDays": 365})  # 읽기만
+    assert settings.read_text(encoding="utf-8") == json.dumps({"cleanupPeriodDays": 365})  # 읽기만
 
 
 def _bak(local):
@@ -272,9 +272,9 @@ def test_apply_refuses_to_drop_rows_without_force(storage, capsys):
     _history(root, capsys)
     before = _rows(local / "agent1.db")
     for path in (root / "inbox").glob("*/*.jsonl"):  # agent1의 ingest 이벤트 줄을 잃었다
-        kept = [line for line in path.read_text().splitlines()
+        kept = [line for line in path.read_text(encoding="utf-8").splitlines()
                 if not ('"event":"ingest"' in line and '"db_n":1' in line)]
-        path.write_text("".join(line + "\n" for line in kept))
+        path.write_text("".join(line + "\n" for line in kept), encoding="utf-8")
     code, err = _fail(capsys, "rebuild", "--apply")
     assert code == 1 and "would drop" in err
     assert _rows(local / "agent1.db") == before and _bak(local) == []
@@ -292,9 +292,9 @@ def test_apply_refuses_to_drop_rows_without_force(storage, capsys):
 
 def _drop_ingest_events(root, number):
     for path in (root / "inbox").glob("*/*.jsonl"):
-        kept = [line for line in path.read_text().splitlines()
+        kept = [line for line in path.read_text(encoding="utf-8").splitlines()
                 if not ('"event":"ingest"' in line and f'"db_n":{number}' in line)]
-        path.write_text("".join(line + "\n" for line in kept))
+        path.write_text("".join(line + "\n" for line in kept), encoding="utf-8")
 
 
 def test_apply_counts_rows_only_in_published_db_as_loss(storage, capsys):

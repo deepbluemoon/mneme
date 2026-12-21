@@ -66,7 +66,7 @@ def test_forget_localizes_argument_and_undo_errors(trees, capsys, monkeypatch):
     monkeypatch.delenv("MNEME_LANG")
     _, local = trees
     local.mkdir()
-    (local / "setup.json").write_text('{"lang":"ko","skip":[]}')
+    (local / "setup.json").write_text('{"lang":"ko","skip":[]}', encoding="utf-8")
     assert main(["forget"]) == 2
     assert "기록 ID, --search QUERY, --undo ID 중 하나를 지정하세요." in capsys.readouterr().err
     assert main(["forget", "--undo"]) == 2
@@ -118,7 +118,7 @@ def test_search_preview_project_apply_and_rebuild(trees, capsys, tmp_path, monke
     }]
     assert "previous DB" in preview["hint"]
     monkeypatch.delenv("MNEME_LANG")
-    (local / "setup.json").write_text('{"lang":"ko","skip":[]}')
+    (local / "setup.json").write_text('{"lang":"ko","skip":[]}', encoding="utf-8")
     assert main(command) == 0
     localized = json.loads(capsys.readouterr().out)
     assert localized.keys() == preview.keys()

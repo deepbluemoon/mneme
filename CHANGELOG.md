@@ -3,6 +3,20 @@
 All notable changes to mneme are documented here. This changelog follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.5] - 2026-12-21
+
+### Fixed
+
+- Windows summarizer commands preserve backslashes in paths. Timed-out
+  summarizers and their child processes are terminated.
+- CLI and MCP output use UTF-8 and LF line endings on Windows.
+- Windows readers can use a verified temporary copy when the SQLite cache is
+  held open. Closing the reader removes the copy.
+
+### Changed
+
+- CI runs the test suite on Ubuntu and Windows.
+
 ## [0.1.4] - 2026-12-21
 
 ### Added
@@ -82,6 +96,7 @@ All notable changes to mneme are documented here. This changelog follows
   prompts into new sessions with Core. Search past records through the CLI or
   local MCP and hide selected records with `mneme forget`.
 
+[0.1.5]: https://github.com/deepbluemoon/mneme/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/deepbluemoon/mneme/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/deepbluemoon/mneme/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/deepbluemoon/mneme/compare/v0.1.1...v0.1.2

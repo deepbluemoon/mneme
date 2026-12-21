@@ -41,17 +41,17 @@ def test_status_after_ingest_reads_snapshot_and_local_state(paths, capsys):
     for directory in ("queue", "quarantine"):
         folder = local / directory
         folder.mkdir(exist_ok=True)
-        (folder / "example.json").write_text("{}")
+        (folder / "example.json").write_text("{}", encoding="utf-8")
         (folder / "unfinished.tmp").touch()
-    (root / "agent0.db.lock").write_text(json.dumps(asdict(Lease("writer-1", 0, 1, 60))))
+    (root / "agent0.db.lock").write_text(json.dumps(asdict(Lease("writer-1", 0, 1, 60))), encoding="utf-8")
     assert main(["status", "--json"]) == 0
     status = json.loads(capsys.readouterr().out)
-    assert status["device_id"] == (local / "device_id").read_text().strip()
+    assert status["device_id"] == (local / "device_id").read_text(encoding="utf-8").strip()
     assert status["active_db"] == 0
     assert status["snapshot_at"].endswith("Z")
     assert (status["writer"], status["epoch"]) == ("writer-1", 0)
     assert (status["queue"], status["quarantined"]) == (1, 1)
-    (local / "setup.json").write_text('{"lang":"ko","skip":[]}')
+    (local / "setup.json").write_text('{"lang":"ko","skip":[]}', encoding="utf-8")
     assert main(["status"]) == 0
     human = capsys.readouterr().out
     assert "스냅샷 agent0.db" in human and "대기 1  격리 1" in human
@@ -77,7 +77,7 @@ def test_capture_recognizes_installed_hooks_without_writing_settings(paths, caps
         config = user / relative
         config.parent.mkdir(parents=True)
         assert main(["install", channel, "--dry-run"]) == 0
-        config.write_text(capsys.readouterr().out)
+        config.write_text(capsys.readouterr().out, encoding="utf-8")
     before = {p: p.read_bytes() for p in user.rglob("*.json")}
     assert main(["status", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["capture"] == {
@@ -91,7 +91,7 @@ def test_enabled_claude_plugin_counts_as_capture(paths, capsys, enabled, expecte
     user, _, _ = paths
     claude = user / ".claude" / "settings.json"
     claude.parent.mkdir(parents=True)
-    claude.write_text(json.dumps({"enabledPlugins": {"mneme@mneme": enabled, "other@x": True}}))
+    claude.write_text(json.dumps({"enabledPlugins": {"mneme@mneme": enabled, "other@x": True}}), encoding="utf-8")
     assert main(["status", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["capture"]["claude-code"] == expected
 
@@ -100,7 +100,7 @@ def test_claude_config_dir_is_used_for_capture(paths, monkeypatch, capsys):
     user, _, _ = paths
     config = user / "alt-claude"
     config.mkdir(parents=True)
-    (config / "settings.json").write_text(json.dumps({"enabledPlugins": {"mneme@mneme": True}}))
+    (config / "settings.json").write_text(json.dumps({"enabledPlugins": {"mneme@mneme": True}}), encoding="utf-8")
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config))
     assert main(["status", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["capture"]["claude-code"] == "active"
@@ -110,10 +110,10 @@ def test_invalid_settings_are_unknown_and_unrelated_commands_are_none(paths, cap
     user, _, _ = paths
     claude = user / ".claude" / "settings.json"
     claude.parent.mkdir(parents=True)
-    claude.write_text("{")
+    claude.write_text("{", encoding="utf-8")
     codex = user / "custom-codex" / "hooks.json"
     codex.parent.mkdir()
-    codex.write_text('{"hooks":{"UserPromptSubmit":[{"hooks":[{"command":"echo mneme hook codex"}]}]}}')
+    codex.write_text('{"hooks":{"UserPromptSubmit":[{"hooks":[{"command":"echo mneme hook codex"}]}]}}', encoding="utf-8")
     assert main(["status", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["capture"] == {
         "claude-code": "unknown", "codex": "none", "cursor": "none",

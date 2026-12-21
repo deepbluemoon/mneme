@@ -86,10 +86,10 @@ def test_bundled_capture_hooks_do_not_block_when_uv_fails(tmp_path, monkeypatch,
     if executable is None or (shell == "sh" and os.name == "nt"):
         pytest.skip(f"{shell} hook shell unavailable")
     if os.name == "nt":
-        (tmp_path / "uv.cmd").write_text("@echo off\necho fake uv error 1>&2\nexit /b 2\n")
+        (tmp_path / "uv.cmd").write_text("@echo off\necho fake uv error 1>&2\nexit /b 2\n", encoding="utf-8")
     else:
         uv = tmp_path / "uv"
-        uv.write_text("#!/bin/sh\necho fake uv error >&2\nexit 2\n")
+        uv.write_text("#!/bin/sh\necho fake uv error >&2\nexit 2\n", encoding="utf-8")
         uv.chmod(0o755)
     monkeypatch.setenv("PATH", f'{tmp_path}{os.pathsep}{os.environ["PATH"]}')
     root = Path(__file__).resolve().parents[1]
@@ -116,7 +116,7 @@ def test_user_prompt(paths, channel, prefix):
         "session_id": "test", "prompt": "hello", "cwd": cwd,
     })
     assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
-    row = json.loads(next(paths[0].rglob("*.jsonl")).read_text())
+    row = json.loads(next(paths[0].rglob("*.jsonl")).read_text(encoding="utf-8"))
     assert (row["actor"], row["session_id"], row["content"]) == ("unknown", prefix + "test", "hello")
     assert (row["meta_json"]["cwd"], row["meta_json"]["project"]) == (cwd, "demo")
 
@@ -144,7 +144,7 @@ def test_user_prompt_mentioning_injected_text_mid_prompt_is_kept(paths, channel)
     prompt = "why does 'This session is being continued from a previous conversation' or <system-reminder> leak?"
     result = run_hook(channel, "user-prompt-submit", {"session_id": "test", "prompt": prompt})
     assert result.returncode == 0
-    assert json.loads(next(paths[0].rglob("*.jsonl")).read_text())["content"] == prompt
+    assert json.loads(next(paths[0].rglob("*.jsonl")).read_text(encoding="utf-8"))["content"] == prompt
 
 
 @pytest.mark.parametrize("fields", [{}, {"cwd": ""}])
@@ -153,7 +153,7 @@ def test_user_prompt_without_cwd_omits_project_metadata(paths, fields):
         "session_id": "test", "prompt": "hello", **fields,
     })
     assert result.returncode == 0
-    row = json.loads(next(paths[0].rglob("*.jsonl")).read_text())
+    row = json.loads(next(paths[0].rglob("*.jsonl")).read_text(encoding="utf-8"))
     assert {"cwd", "project"}.isdisjoint(row["meta_json"])
 
 
@@ -167,7 +167,7 @@ def test_claude_agent_prompt_is_orchestrator(paths):
         "tool_input": {"prompt": "Review design", "subagent_type": "reviewer"},
     })
     assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
-    row = json.loads(next(paths[0].rglob("*.jsonl")).read_text())
+    row = json.loads(next(paths[0].rglob("*.jsonl")).read_text(encoding="utf-8"))
     assert row["actor"] == "orchestrator"
     assert row["meta_json"]["agent"]["target"] == "reviewer"
     assert (row["meta_json"]["cwd"], row["meta_json"]["project"]) == (cwd, "review-project")
@@ -238,7 +238,7 @@ def test_opt_out_is_silent_and_session_start_shows_notice_once(paths, monkeypatc
         assert (result.returncode, result.stdout, result.stderr) == (
             0, notice + "전체 Core: mneme context --profile cloud\n", "",
         )
-    config = json.loads((paths[1] / "setup.json").read_text())
+    config = json.loads((paths[1] / "setup.json").read_text(encoding="utf-8"))
     assert config["via"] == "install" and "history_notice" not in config
 
 
@@ -273,7 +273,7 @@ def test_history_notice_survives_legacy_core_error(paths, channel):
         db.execute("ALTER TABLE records ADD COLUMN meta_json TEXT")
     first = run_hook(channel, "session-start", {"session_id": "test"})
     assert first.returncode == 0 and not first.stdout
-    assert json.loads((local / "setup.json").read_text())["history_notice"] is True
+    assert json.loads((local / "setup.json").read_text(encoding="utf-8"))["history_notice"] is True
 
     published.write_bytes(original)
     for notice in (HISTORY_NOTICE["ko"], ""):
@@ -281,7 +281,7 @@ def test_history_notice_survives_legacy_core_error(paths, channel):
         assert (result.returncode, result.stdout, result.stderr) == (
             0, notice + "전체 Core: mneme context --profile cloud\n", "",
         )
-    assert "history_notice" not in json.loads((local / "setup.json").read_text())
+    assert "history_notice" not in json.loads((local / "setup.json").read_text(encoding="utf-8"))
 
 
 def test_hook_handles_exception_without_output(paths, monkeypatch, capsys):
@@ -291,7 +291,7 @@ def test_hook_handles_exception_without_output(paths, monkeypatch, capsys):
     monkeypatch.setattr(sys, "stdin", io.StringIO('{"session_id":"test","prompt":"hello"}'))
     assert hooks._run_hook(["codex", "user-prompt-submit"], set_alarm=False) == 0
     assert capsys.readouterr() == ("", "")
-    info = json.loads((paths[1] / "logs" / "hook.log").read_text())
+    info = json.loads((paths[1] / "logs" / "hook.log").read_text(encoding="utf-8"))
     assert info == {"id": None, "event": "user-prompt-submit", "code": "hook_failed"}
 
 
@@ -368,7 +368,7 @@ def test_mcp_install_dry_run_prints_parseable_snippets_without_writing(paths, mo
     for filename in (".claude.json", ".codex/config.toml", ".vscode/mcp.json", ".cursor/mcp.json"):
         config = base / filename
         config.parent.mkdir(parents=True, exist_ok=True)
-        config.write_text("existing configuration")
+        config.write_text("existing configuration", encoding="utf-8")
     before = {p.relative_to(base): p.read_bytes() for p in base.rglob("*") if p.is_file()}
 
     assert hooks.install_main(["mcp", "--dry-run"]) == 0
@@ -448,7 +448,7 @@ def test_hook_drain_deadline_starts_after_queue_save(paths, monkeypatch, capsys,
     assert alarms == ([] if worker else [3, 0, 1, 0])
     assert capsys.readouterr() == ("", "")
     queued, = (local / "queue").glob("*.json")
-    info = json.loads((local / "logs" / "hook.log").read_text())
+    info = json.loads((local / "logs" / "hook.log").read_text(encoding="utf-8"))
     assert info == {"id": queued.stem, "event": "user-prompt-submit", "code": "deadline"}
     assert not list(home.rglob("*.jsonl"))
     assert run_hook("codex", "user-prompt-submit", {"session_id": "test", "prompt": "next"}).returncode == 0
@@ -485,7 +485,7 @@ def test_hook_preparation_deadline_is_logged(paths, monkeypatch, capsys, stage):
     home, local = paths
     assert not (local / "queue").exists()
     assert not home.exists()
-    info = json.loads((local / "logs" / "hook.log").read_text())
+    info = json.loads((local / "logs" / "hook.log").read_text(encoding="utf-8"))
     assert info == {"id": None, "event": "user-prompt-submit", "code": "deadline"}
 
 

@@ -5,6 +5,9 @@ import sys
 import time
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -54,7 +57,7 @@ def storage(tmp_path, monkeypatch):
     monkeypatch.setenv("MNEME_HOME", str(root))
     monkeypatch.setenv("MNEME_LOCAL", str(local))
     monkeypatch.setenv("MNEME_LANG", "ko")
-    monkeypatch.setenv("MNEME_SUMMARIZER", f"{sys.executable} {script}")
+    monkeypatch.setenv("MNEME_SUMMARIZER", f'"{sys.executable}" -X utf8 "{script}"')
     monkeypatch.setenv("FAKE_LOG", str(log))
     monkeypatch.setenv("MNEME_COMPACT_THRESHOLD", "100")
     monkeypatch.delenv("MNEME_COMPACT_KEEP", raising=False)
@@ -88,7 +91,28 @@ def _rows(local):
 
 
 def _calls(log):
-    return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+    return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
+
+
+def test_windows_summarizer_command():
+    command = r'''"C:\Program Files\Python\python.exe" "C:\O'Brien\run.py" --out="D:\my files"'''
+    assert compact._split_command(command, windows=True) == [
+        r"C:\Program Files\Python\python.exe", r"C:\O'Brien\run.py", r"--out=D:\my files",
+    ]
+
+
+def test_windows_kill_defaults_to_windows_directory(monkeypatch):
+    monkeypatch.setattr(compact, "os", SimpleNamespace(name="nt", environ={}))
+    run = Mock(side_effect=FileNotFoundError)
+    monkeypatch.setattr(compact.subprocess, "run", run)
+    process = Mock(pid=123)
+
+    compact._kill(process)
+
+    assert run.call_args.args[0] == [
+        Path(r"C:\Windows") / "System32" / "taskkill.exe", "/F", "/T", "/PID", "123",
+    ]
+    process.kill.assert_called_once_with()
 
 
 def test_auto_below_threshold_is_skipped(storage, capsys, monkeypatch):
@@ -181,7 +205,7 @@ def test_auto_compacts_settled_records_and_keeps_originals(storage, capsys):
     assert all(c["env"] == "off" and c["actor_rule"] for c in calls)
     # D11: compact 이벤트가 writer inbox에 먼저, 그 뒤 ingest는 이를 보류하지 않고 건너뛴다.
     events = [json.loads(line) for path in (root / "inbox").glob("*/*.jsonl")
-              for line in path.read_text().splitlines() if '"compact"' in line]
+              for line in path.read_text(encoding="utf-8").splitlines() if '"compact"' in line]
     assert len(events) == 1 and events[0]["summary"]["id"] == out["summary_id"]
     assert ingest_once()["held"] == 0
     with closing(sqlite3.connect(root / "agent0.db")) as db:
@@ -296,8 +320,8 @@ def test_summarizer_failure_leaves_originals_unchanged(storage, capsys, monkeypa
     assert code == 1 and out["held"] == "summarizer_failed"
     assert len(_calls(log)) == 2  # 한 번 재시도
     assert _rows(local) == before
-    assert not any('"compact"' in p.read_text() for p in (root / "inbox").glob("*/*.jsonl"))
-    status = json.loads((local / "compact-status.json").read_text())
+    assert not any('"compact"' in p.read_text(encoding="utf-8") for p in (root / "inbox").glob("*/*.jsonl"))
+    status = json.loads((local / "compact-status.json").read_text(encoding="utf-8"))
     assert status["held"] == "summarizer_failed"
 
 
@@ -441,7 +465,7 @@ def test_unapplied_compact_event_is_replayed_not_regenerated(storage, capsys, mo
     monkeypatch.undo()
     monkeypatch.setenv("MNEME_HOME", str(root))
     monkeypatch.setenv("MNEME_LOCAL", str(local))
-    monkeypatch.setenv("MNEME_SUMMARIZER", "false")  # 재생에는 요약기가 필요 없다
+    monkeypatch.setenv("MNEME_SUMMARIZER", f'"{sys.executable}" -c "raise SystemExit(1)"')  # 재생에는 요약기가 필요 없다
     assert _run(capsys, "--force") == (0, {"skipped": "no_settled_targets"})
     assert sum(r[1] == "summary" for r in _rows(local)) == 1
     assert all(r[2] == 1 for r in _rows(local) if r[1] == "record")
@@ -505,7 +529,7 @@ def test_crash_after_apply_before_publish_is_republished(storage, capsys, monkey
     capsys.readouterr()
     assert _published(root) == 0
     monkeypatch.setattr(compact.store, "publish", real)
-    monkeypatch.setenv("MNEME_SUMMARIZER", "false")
+    monkeypatch.setenv("MNEME_SUMMARIZER", f'"{sys.executable}" -c "raise SystemExit(1)"')
     assert _run(capsys, "--auto") == (0, {"skipped": "below_threshold"})
     assert _published(root) == 1 and sum(r[1] == "summary" for r in _rows(local)) == 1
 
@@ -520,7 +544,7 @@ def test_auto_waits_after_held_round(storage, capsys, monkeypatch):
     assert code == 0 and out["skipped"] == "retry_wait" and out["held"] == "summarizer_failed"
     assert out["next_try"].startswith("after ")
     assert len(_calls(log)) == 2
-    status = json.loads((local / "compact-status.json").read_text())
+    status = json.loads((local / "compact-status.json").read_text(encoding="utf-8"))
     old = (datetime.now(UTC) - timedelta(hours=7)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
     lock.write_json(local / "compact-status.json", {**status, "at": old})
     code, out = _run(capsys, "--auto")
@@ -543,15 +567,20 @@ def test_timeout_kills_summarizer_grandchildren(storage, capsys, monkeypatch, tm
     script = tmp_path / "slow.py"
     script.write_text(
         "import subprocess, sys, time\n"
-        f"child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
-        f"open({str(pid_file)!r}, 'w').write(str(child.pid))\n"
-        "time.sleep(60)\n")
-    monkeypatch.setenv("MNEME_SUMMARIZER", f"{sys.executable} {script}")
+        f"child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], stdout=sys.stdout)\n"
+        f"open({str(pid_file)!r}, 'w', encoding='utf-8').write(str(child.pid))\n"
+        "time.sleep(60)\n", encoding="utf-8")
+    monkeypatch.setenv("MNEME_SUMMARIZER", f'"{sys.executable}" -X utf8 "{script}"')
     monkeypatch.setenv("MNEME_SUMMARIZER_TIMEOUT", "1")
     _publish(root, 6)
+    start = time.monotonic()
     code, out = _run(capsys, "--force")
     assert code == 1 and out["held"] == "summarizer_TimeoutExpired"
-    pid = int(pid_file.read_text())
+    pid = int(pid_file.read_text(encoding="utf-8"))
+    if os.name == "nt":
+        # The grandchild inherits stdout, so communicate would wait 60s if it survived.
+        assert time.monotonic() - start < 30
+        return
     for _ in range(50):
         try:
             os.kill(pid, 0)
@@ -576,7 +605,7 @@ def test_unreplayable_own_event_blocks_new_round(storage, capsys):
     code, out = _run(capsys, "--force")
     assert code == 1 and out == {"blocked": "compact_replay_failed", "event_id": bogus["id"], "db_n": 0}
     assert _calls(log) == [] and not any(r[1] == "summary" for r in _rows(local))
-    assert json.loads((local / "compact-status.json").read_text())["blocked"] == "compact_replay_failed"
+    assert json.loads((local / "compact-status.json").read_text(encoding="utf-8"))["blocked"] == "compact_replay_failed"
 
 
 def test_summarizer_runs_in_neutral_folder(storage, capsys):
@@ -1113,7 +1142,7 @@ def test_appended_summary_from_another_session_is_multi_session(projects, capsys
     assert main(["context", "--format", "json"]) == 0
     assert [row["project"] for row in json.loads(capsys.readouterr().out)["summaries"]] == ["alpha"]
     events = [json.loads(line) for path in (root / "inbox").glob("*/*.jsonl")
-              for line in path.read_text().splitlines() if '"compact"' in line]
+              for line in path.read_text(encoding="utf-8").splitlines() if '"compact"' in line]
     events.sort(key=lambda e: (e["db_n"], e["compact_no"]))
     assert [e.get("multi_session") for e in events] == [None, None, True]
     rebuilt = local / "rebuilt"
@@ -1208,7 +1237,7 @@ def test_contention_loser_device_recovers_after_rebuild_apply(storage, capsys):
     _publish(root, 6)
     _, out = _run(capsys, "--force")
     own = next(json.loads(line) for path in (root / "inbox").glob("*/*.jsonl")
-               for line in path.read_text().splitlines() if '"compact"' in line)
+               for line in path.read_text(encoding="utf-8").splitlines() if '"compact"' in line)
     # 다른 기기가 같은 회차·대상을 더 높은 epoch로 요약했다(split-brain). 이 기기가 진다.
     winner = dict(own, id="019b76da-a800-7009-8000-0000000000a1", device_id="f" * 32, epoch=own["epoch"] + 1,
                   summary=dict(own["summary"], id="019b76da-a800-7009-8000-0000000000a2", content="승자 가짜 요약"))
@@ -1297,7 +1326,7 @@ def _rival(root, own, **summary):
 
 def _own_compact(root):
     return next(json.loads(line) for path in (root / "inbox").glob("*/*.jsonl")
-                for line in path.read_text().splitlines() if '"compact"' in line)
+                for line in path.read_text(encoding="utf-8").splitlines() if '"compact"' in line)
 
 
 def test_same_summary_id_with_different_body_blocks_apply_even_with_force(storage, capsys):
@@ -1325,7 +1354,7 @@ def test_superseded_marker_skips_only_identical_resend(storage, capsys):
     _rival(root, own, id="019b76da-a800-7009-8000-0000000000b2", content="승자 가짜 요약")
     assert main(["rebuild", "--apply", "--force"]) == 0
     capsys.readouterr()
-    inbox = next(path for path in (root / "inbox").glob("*/*.jsonl") if own["id"] in path.read_text())
+    inbox = next(path for path in (root / "inbox").glob("*/*.jsonl") if own["id"] in path.read_text(encoding="utf-8"))
     with inbox.open("a", encoding="utf-8") as file:
         file.write(json.dumps(own, ensure_ascii=False) + "\n")  # 같은 재전송: 건너뛴다
     assert ingest_once()["quarantined"] == 0
@@ -1603,4 +1632,4 @@ def test_resummary_held_allows_auto_compact(projects, capsys, monkeypatch):
     for day in (2, 3):
         _project_records(root, _batch(day * 100, day, projects=("beta",), size=800))
         assert _run(capsys, "--auto")[1]["compacted"] > 0
-        assert json.loads((local / "resummary-status.json").read_text())["held"] == "summarizer_failed"
+        assert json.loads((local / "resummary-status.json").read_text(encoding="utf-8"))["held"] == "summarizer_failed"

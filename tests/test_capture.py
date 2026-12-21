@@ -37,12 +37,12 @@ def test_record_stdin_redacts_before_queue(paths, monkeypatch, capsys):
     assert json.loads(capsys.readouterr().out) == {"id": envelope["id"], "status": "queued"}
     pending = list((local / "queue").glob("*.json"))
     assert len(pending) == 1
-    assert sample not in pending[0].read_text()
-    assert "[REDACTED:openai_key]" in pending[0].read_text()
+    assert sample not in pending[0].read_text(encoding="utf-8")
+    assert "[REDACTED:openai_key]" in pending[0].read_text(encoding="utf-8")
     assert not list(home.rglob("*.jsonl"))
     assert record_main(["--content", "next", "--session", "cli:test"]) == 0
     assert not list((local / "queue").glob("*.json"))
-    saved = [json.loads(line) for line in next(home.rglob("*.jsonl")).read_text().splitlines()]
+    saved = [json.loads(line) for line in next(home.rglob("*.jsonl")).read_text(encoding="utf-8").splitlines()]
     assert {r["content"] for r in saved} == {"next", "[REDACTED:openai_key]"}
     assert envelope["id"] in {r["id"] for r in saved}
 
@@ -58,12 +58,12 @@ def test_owner_mismatch_rotates_identity(paths):
     home, local = paths
     first = device_id()
     owner = home / "inbox" / first / ".owner"
-    owner.write_text("foreign-host")
+    owner.write_text("foreign-host", encoding="utf-8")
     second = device_id()
     assert uuid.UUID(second).version == 4
     assert first != second
-    assert device_id() == second == (local / "device_id").read_text().strip()
-    assert owner.read_text() == "foreign-host"
+    assert device_id() == second == (local / "device_id").read_text(encoding="utf-8").strip()
+    assert owner.read_text(encoding="utf-8") == "foreign-host"
 
 
 def test_partial_line_is_closed_and_quarantined(paths):
@@ -77,7 +77,7 @@ def test_partial_line_is_closed_and_quarantined(paths):
     assert inbox.append(next_envelope) == "accepted"
     assert inbox.append(next_envelope) == "accepted"
     assert file.read_bytes().splitlines() == [encode(envelope), b'{"partial":', encode(next_envelope)]
-    marker = json.loads(next((local / "quarantine").glob("*.json")).read_text())
+    marker = json.loads(next((local / "quarantine").glob("*.json")).read_text(encoding="utf-8"))
     assert marker == {"path": file.relative_to(home).as_posix(), "line": 2,
                       "sha256": hashlib.sha256(b'{"partial":').hexdigest()}
 
@@ -195,7 +195,7 @@ def test_orchestrator_sender_session(paths, monkeypatch, claude, codex, explicit
     if explicit:
         args.extend(["--session", explicit])
     assert record_main(args) == 0
-    session = json.loads(next(paths[0].rglob("*.jsonl")).read_text())["session_id"]
+    session = json.loads(next(paths[0].rglob("*.jsonl")).read_text(encoding="utf-8"))["session_id"]
     if expected:
         assert session == expected
     else:

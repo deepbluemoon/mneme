@@ -2,12 +2,12 @@
 
 > mneme is persistent memory for Claude Code, Codex, and other AI coding agents: it keeps the prompts you type in local SQLite, summarizes them per project, and gives each new session a short Core.
 
-mneme records the prompts you type in Claude Code, Codex, Cursor, and agy (not the agents' replies) into one local SQLite store, redacting known secret patterns before writing. It summarizes them per project into decisions, requirements, and solved problems. Claude Code and Codex receive this Core automatically at session start; other agents fetch it through the CLI or a local MCP server, which can also search older prompts. mneme runs no server of its own; compaction sends selected records to your summarizer (`claude -p` by default). Open source under the MIT license, Python 3.11+, zero dependencies. Current version: 0.1.4.
+mneme records the prompts you type in Claude Code, Codex, Cursor, and agy (not the agents' replies) into one local SQLite store, redacting known secret patterns before writing. It summarizes them per project into decisions, requirements, and solved problems. Claude Code and Codex receive this Core automatically at session start; other agents fetch it through the CLI or a local MCP server, which can also search older prompts. mneme runs no server of its own; compaction sends selected records to your summarizer (`claude -p` by default). Open source under the MIT license, Python 3.11+, zero dependencies. Current version: 0.1.5.
 
 ## Install
 
 - [Install in 30 seconds](https://github.com/deepbluemoon/mneme#install-in-30-seconds): Claude Code and Codex plugin commands, what is collected, what is sent to a model, first-compaction cost
-- [Other ways to install](https://github.com/deepbluemoon/mneme/blob/main/docs/INSTALL.md): Skills CLI, standalone CLI (`uv tool install git+https://github.com/deepbluemoon/mneme@v0.1.4`), Cursor and manual hooks, Windows, desktop apps and IDEs
+- [Other ways to install](https://github.com/deepbluemoon/mneme/blob/main/docs/INSTALL.md): Skills CLI, standalone CLI (`uv tool install git+https://github.com/deepbluemoon/mneme@v0.1.5`), Cursor and manual hooks, Windows, desktop apps and IDEs
 
 ## Usage
 

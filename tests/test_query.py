@@ -3,6 +3,7 @@ import json
 import os
 import sqlite3
 from contextlib import closing
+from pathlib import Path
 
 import pytest
 
@@ -35,7 +36,7 @@ def storage(tmp_path, monkeypatch):
 def _publish(root, number, *rows):
     path = root / f"agent{number}.db"
     with closing(sqlite3.connect(path)) as db, db:
-        db.executescript(store.SCHEMA.read_text())
+        db.executescript(store.SCHEMA.read_text(encoding="utf-8"))
         db.execute("INSERT INTO db_meta (db_n, created_at, epoch, max_compact, max_size_bytes) "
                    "VALUES (?, ?, 0, 2, 50000000)", (number, AT))
         for index, changes in rows:
@@ -68,7 +69,7 @@ def test_published_only_and_previous_summary_scope(storage):
     (storage / "agent99 (conflicted copy).db").write_bytes(b"copy")
     inbox = storage / "inbox"
     inbox.mkdir()
-    (inbox / "pending.jsonl").write_text("pending test entry")
+    (inbox / "pending.jsonl").write_text("pending test entry", encoding="utf-8")
     hashes = [_hash(path) for path in (old, active)]
 
     listing = timeline(**SESSION)
@@ -141,6 +142,28 @@ def test_republish_preserves_open_generation_and_refreshes_same_mtime(storage):
         if original_index is not None:
             with pytest.raises(sqlite3.ProgrammingError):
                 original_index.execute("SELECT 1")
+
+
+def test_locked_cache_uses_and_removes_temporary_snapshot(storage, monkeypatch):
+    _publish(storage, 0, (1, {}))
+    root, cache = loader.context_paths()
+    with closing(loader.open_snapshot(root, cache, 0)[0]) as db:
+        assert db.execute("SELECT id FROM records").fetchone()[0] == _id(1)
+    (root / "agent0.db").unlink()
+    _publish(storage, 0, (2, {}))
+    replace = Path.replace
+    temporary = []
+
+    def blocked_replace(path, target):
+        if target == cache / "agent0.db":
+            temporary.append(path.parent)
+            raise PermissionError("cache is held open")
+        return replace(path, target)
+
+    monkeypatch.setattr(Path, "replace", blocked_replace)
+
+    assert [item["id"] for item in timeline(**SESSION)["items"]] == [_id(2)]
+    assert len(temporary) == 1 and not temporary[0].exists()
 
 
 @pytest.mark.parametrize("stub", [".agent2.db.icloud", "agent2.db.icloud"])

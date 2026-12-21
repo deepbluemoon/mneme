@@ -50,6 +50,15 @@ METADATA_SECTION = re.compile(rf"^(?:{METADATA_HEADINGS})[ \t]*\n.*?(?=^#{{1,4}}
 
 class SnapshotConnection(sqlite3.Connection):
     digest: bytes | None = None
+    cleanup: ExitStack | None = None
+
+    def close(self):
+        try:
+            super().close()
+        finally:
+            if self.cleanup is not None:
+                self.cleanup.close()
+                self.cleanup = None
 
 
 def _utf16_units(text: str) -> int:
@@ -102,7 +111,8 @@ def _cache_snapshot(root: Path, cache: Path, number: int, *, archived: bool = Fa
         except OSError:
             pass  # A concurrent reader may have just replaced the cache.
     cache.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=cache) as directory:
+    with ExitStack() as stack:
+        directory = stack.enter_context(tempfile.TemporaryDirectory(dir=cache))
         temp = Path(directory) / source.name
         shutil.copy2(source, temp)
         if _stamp(temp.stat()) != _stamp(source_stat):
@@ -110,7 +120,13 @@ def _cache_snapshot(root: Path, cache: Path, number: int, *, archived: bool = Fa
         store.verify_snapshot(temp, number, archived=archived)
         if _generation(source.stat()) != _generation(source_stat):
             raise ValueError("Snapshot changed during copy")
-        temp.replace(target)
+        try:
+            temp.replace(target)
+        except PermissionError:
+            # Windows cannot replace a cache file held by another reader.
+            db, timestamp = _open_verified(temp, number, archived=archived, with_digest=with_digest)
+            db.cleanup = stack.pop_all()
+            return db, timestamp
     return _open_verified(target, number, archived=archived, with_digest=with_digest)
 
 
@@ -553,12 +569,12 @@ def _load(root: Path, cache: Path, active: int | None, session: str | None, budg
             return payload
         (db, timestamp), number = fallback
 
-    payload = _empty(warning)
-    if unexpected_snapshot:
-        payload["warnings"].append("unexpected_snapshot_file")
-    payload.update(db_n=number, stale=warning is not None, snapshot_at=timestamp)
     with ExitStack() as stack:
         stack.enter_context(closing(db))
+        payload = _empty(warning)
+        if unexpected_snapshot:
+            payload["warnings"].append("unexpected_snapshot_file")
+        payload.update(db_n=number, stale=warning is not None, snapshot_at=timestamp)
         db.create_function("core_bytes", 1, _core_bytes, deterministic=True)
 
         def archived():

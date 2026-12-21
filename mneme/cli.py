@@ -3,6 +3,7 @@
 새 명령은 COMMANDS에 한 줄 추가한다. 모듈은 실행할 때만 불러와 hook 시작 시간을 줄인다.
 """
 import importlib
+import os
 import sys
 from pathlib import Path
 
@@ -41,8 +42,11 @@ def utf8_stdio() -> None:
     """Use UTF-8 for stdin/stdout/stderr regardless of the OS locale (e.g. cp949 on Korean Windows)."""
     for name in ("stdin", "stdout", "stderr"):
         stream = getattr(sys, name, None)
-        if stream is not None and hasattr(stream, "reconfigure") and (stream.encoding or "").lower().replace("-", "") != "utf8":
-            stream.reconfigure(encoding="utf-8", errors="strict" if name == "stdin" else "replace")
+        if stream is not None and hasattr(stream, "reconfigure") and (
+            (stream.encoding or "").lower().replace("-", "") != "utf8" or (os.name == "nt" and name != "stdin")
+        ):
+            stream.reconfigure(encoding="utf-8", errors="strict" if name == "stdin" else "replace",
+                               newline=None if name == "stdin" else "\n")
 
 
 def main(argv=None) -> int:

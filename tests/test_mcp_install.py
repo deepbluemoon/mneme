@@ -57,7 +57,7 @@ def test_setup_registers_mcp_before_history_import_fails(clients, monkeypatch, c
     monkeypatch.delenv("MNEME_IMPORT_HISTORY", raising=False)
 
     def fail_import(*args, **kwargs):
-        assert "mneme" in tomllib.loads(config.read_text())["mcp_servers"]
+        assert "mneme" in tomllib.loads(config.read_text(encoding="utf-8"))["mcp_servers"]
         raise OSError("history unreadable")
 
     monkeypatch.setattr(setup, "_import_all", fail_import)
@@ -92,7 +92,7 @@ def test_setup_registers_installed_clients_and_preserves_settings(clients, tmp_p
     servers = {"other": {"command": "first"}, "mneme": expected}
     assert settings["mcpServers"] == servers
     assert codex.read_bytes().startswith(original[codex])
-    assert tomllib.loads(codex.read_text())["mcp_servers"] == {
+    assert tomllib.loads(codex.read_text(encoding="utf-8"))["mcp_servers"] == {
         **servers, "mneme": {**expected, "default_tools_approval_mode": "approve"},
     }
     assert json.loads(cursor.read_bytes()) == {"mcpServers": {"mneme": expected}}
@@ -120,15 +120,15 @@ def test_setup_uses_enabled_codex_plugin_instead_of_registering_again(clients, c
     path = clients["codex"]
     path.parent.mkdir()
     original = f'[plugins."mneme@mneme"]\nenabled = {str(enabled).lower()}\n'
-    path.write_text(original)
+    path.write_text(original, encoding="utf-8")
     assert main(["setup", "--yes", "--json"]) == 0
     result = json.loads(capsys.readouterr().out)["mcp"]["codex"]
     if enabled:
         assert result == {"status": "skipped", "reason": "plugin"}
-        assert path.read_text() == original and not list(path.parent.glob("*.bak"))
+        assert path.read_text(encoding="utf-8") == original and not list(path.parent.glob("*.bak"))
     else:
         assert result == {"status": "added"}
-        assert "mneme" in tomllib.loads(path.read_text())["mcp_servers"]
+        assert "mneme" in tomllib.loads(path.read_text(encoding="utf-8"))["mcp_servers"]
     assert main(["status", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["capture"]["codex"] == ("unknown" if enabled else "none")
 
@@ -142,7 +142,7 @@ def test_install_asks_per_client_and_skips_absent_clients(clients, monkeypatch, 
     output = capsys.readouterr().out
     assert output.count("[y/N]") == 2 and "fake-config-secret" not in output
     assert claude.read_bytes() == b'{"secret":"fake-config-secret"}'
-    assert "mneme" in tomllib.loads(codex.read_text())["mcp_servers"]
+    assert "mneme" in tomllib.loads(codex.read_text(encoding="utf-8"))["mcp_servers"]
     assert not cursor.exists() and not vscode.exists()
 
 
@@ -163,14 +163,14 @@ def test_enabled_plugins_skip_manual_mcp_registration(clients, tmp_path, monkeyp
     custom = tmp_path / "custom-claude"
     custom.mkdir()
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(custom))
-    (custom / "settings.json").write_text('{"enabledPlugins":{"mneme@local":true}}')
+    (custom / "settings.json").write_text('{"enabledPlugins":{"mneme@local":true}}', encoding="utf-8")
     default_settings = tmp_path / ".claude" / "settings.json"
     default_settings.parent.mkdir()
-    default_settings.write_text('{"enabledPlugins":{"mneme@local":false}}')
+    default_settings.write_text('{"enabledPlugins":{"mneme@local":false}}', encoding="utf-8")
     codex = clients["codex"]
     codex.parent.mkdir()
     original = '[plugins."mneme@mneme"]\nenabled = true\n'
-    codex.write_text(original)
+    codex.write_text(original, encoding="utf-8")
     _answer(monkeypatch, "")
 
     assert main(args) == 0
@@ -182,7 +182,7 @@ def test_enabled_plugins_skip_manual_mcp_registration(clients, tmp_path, monkeyp
         results = json.loads(output.out)["mcp"]
         assert results["claude-code"] == results["codex"] == {"status": "skipped", "reason": "plugin"}
     assert not (custom / ".claude.json").exists()
-    assert codex.read_text() == original and not list(codex.parent.glob("*.bak"))
+    assert codex.read_text(encoding="utf-8") == original and not list(codex.parent.glob("*.bak"))
 
 
 @pytest.mark.parametrize(("name", "data", "status"), [
@@ -255,23 +255,23 @@ def test_accepts_equivalent_stdio_config(clients, tmp_path, capsys, name, key, e
     path = clients[name]
     path.parent.mkdir(parents=True, exist_ok=True)
     original = json.dumps({key: {"mneme": {"command": str(tmp_path / "mneme"), "args": ["mcp"], **extra}}})
-    path.write_text(original)
+    path.write_text(original, encoding="utf-8")
     assert main(["setup", "--yes", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["mcp"][name] == {"status": "already"}
-    assert path.read_text() == original and not list(path.parent.glob("*.bak"))
+    assert path.read_text(encoding="utf-8") == original and not list(path.parent.glob("*.bak"))
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX symlink fixture")
 def test_reports_and_preserves_symlink(clients, tmp_path, capsys):
     config = clients["claude-code"]
     target = tmp_path / "shared-config"
-    target.write_text("{}")
+    target.write_text("{}", encoding="utf-8")
     config.symlink_to(target)
     assert main(["setup", "--yes", "--json"]) == 0
     output = capsys.readouterr()
     assert json.loads(output.out)["mcp"]["claude-code"] == {"status": "skipped", "reason": "symlink"}
     assert output.err.splitlines().count("claude-code skipped (symlink)") == 1
-    assert config.is_symlink() and target.read_text() == "{}"
+    assert config.is_symlink() and target.read_text(encoding="utf-8") == "{}"
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX executable fixture")
@@ -280,8 +280,7 @@ def test_registers_through_claude_cli(clients, tmp_path, monkeypatch, capsys, sc
     claude = tmp_path / "claude"
     claude.write_text(
         '#!/bin/sh\nprintf "%s\\n" "$@" >> "$CLAUDE_TEST_CALLS"\n'
-        'if [ "$2" = get ]; then exit 0; fi\n'
-    )
+        'if [ "$2" = get ]; then exit 0; fi\n', encoding="utf-8")
     claude.chmod(0o700)
     calls = tmp_path / "claude-calls"
     monkeypatch.setenv("CLAUDE_TEST_CALLS", str(calls))
@@ -292,7 +291,7 @@ def test_registers_through_claude_cli(clients, tmp_path, monkeypatch, capsys, sc
     values_by_scope = {None: {}, "local": {"projects": {"/w": servers}}, "user": servers}
     original = json.dumps(values_by_scope[scope])
     config = clients["claude-code"]
-    config.write_text(original)
+    config.write_text(original, encoding="utf-8")
     assert main(["setup", "--yes", "--json"]) == 0
     result = json.loads(capsys.readouterr().out)["mcp"]["claude-code"]
     if scope == "user":
@@ -300,10 +299,10 @@ def test_registers_through_claude_cli(clients, tmp_path, monkeypatch, capsys, sc
         assert not calls.exists()
     else:
         assert result == {"status": "added"}
-        assert calls.read_text().splitlines() == ["mcp", "add", "--scope", "user", "mneme", "--", command, "mcp"]
+        assert calls.read_text(encoding="utf-8").splitlines() == ["mcp", "add", "--scope", "user", "mneme", "--", command, "mcp"]
         backup, = config.parent.glob(config.name + ".*.bak")
-        assert backup.read_text() == original
-    assert config.read_text() == original
+        assert backup.read_text(encoding="utf-8") == original
+    assert config.read_text(encoding="utf-8") == original
 
 
 def test_uses_claude_config_dir_for_comparison_backup_and_write(clients, tmp_path, monkeypatch, capsys):
@@ -311,16 +310,16 @@ def test_uses_claude_config_dir_for_comparison_backup_and_write(clients, tmp_pat
     config_dir.mkdir()
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config_dir))
     path = config_dir / ".claude.json"
-    path.write_text("{}")
+    path.write_text("{}", encoding="utf-8")
     default = clients["claude-code"]
-    default.write_text('{"mcpServers":{"mneme":{"command":"other"}}}')
+    default.write_text('{"mcpServers":{"mneme":{"command":"other"}}}', encoding="utf-8")
 
     for status in ("added", "already"):
         assert main(["setup", "--yes", "--json"]) == 0
         assert json.loads(capsys.readouterr().out)["mcp"]["claude-code"] == {"status": status}
     backup, = config_dir.glob(".claude.json.*.bak")
-    assert backup.read_text() == "{}"
-    assert default.read_text() == '{"mcpServers":{"mneme":{"command":"other"}}}'
+    assert backup.read_text(encoding="utf-8") == "{}"
+    assert default.read_text(encoding="utf-8") == '{"mcpServers":{"mneme":{"command":"other"}}}'
     assert not list(default.parent.glob(".claude.json.*.bak"))
 
 
@@ -333,7 +332,7 @@ def test_claude_cli_failure_reports_exit_code_and_first_stderr_line(
     clients, tmp_path, monkeypatch, capsys, lang, custom_config, instruction,
 ):
     claude = tmp_path / "claude"
-    claude.write_text("#!/bin/sh\nprintf '%s\\n' 'Could not update config' 'More details' >&2\nexit 137\n")
+    claude.write_text("#!/bin/sh\nprintf '%s\\n' 'Could not update config' 'More details' >&2\nexit 137\n", encoding="utf-8")
     claude.chmod(0o700)
     claude_dir = tmp_path / "custom claude" if custom_config else tmp_path
     if custom_config:
@@ -359,4 +358,4 @@ def test_claude_batch_launcher_uses_file_registration(clients, tmp_path, monkeyp
     monkeypatch.setattr(mcp_install.subprocess, "run", lambda *a, **kw: pytest.fail("ran batch launcher"))
     assert main(["setup", "--yes", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["mcp"]["claude-code"] == {"status": "added"}
-    assert json.loads(clients["claude-code"].read_text())["mcpServers"]["mneme"]["args"] == ["mcp"]
+    assert json.loads(clients["claude-code"].read_text(encoding="utf-8"))["mcpServers"]["mneme"]["args"] == ["mcp"]

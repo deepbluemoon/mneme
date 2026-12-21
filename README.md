@@ -43,7 +43,7 @@ codex plugin marketplace add deepbluemoon/mneme && codex plugin add mneme@mneme
 
 **Other ways to install** — Skills CLI, standalone CLI, Cursor and manual hooks, Windows, desktop apps and IDEs: see [docs/INSTALL.md](docs/INSTALL.md).
 
-**CLI only** — `uv tool install git+https://github.com/deepbluemoon/mneme@v0.1.4`
+**CLI only** — `uv tool install git+https://github.com/deepbluemoon/mneme@v0.1.5`
 
 Also listed on [skills.sh](https://skills.sh/deepbluemoon/mneme/mneme).
 
@@ -232,7 +232,7 @@ Incremental imports run in the background when Claude Code or Codex starts a ses
 |---|---|---|
 | `MNEME_HOME` | `~/mneme-home` | Store root for databases and the inbox. This can be a cloud-drive folder. |
 | `MNEME_LOCAL` | `~/.local/share/mneme` | Device-local state, including cache, queue, and consent. Keep it outside `MNEME_HOME`. |
-| `MNEME_SUMMARIZER` | `claude -p --no-session-persistence --tools ""` | Compaction command. Reads prompts from stdin and returns summaries on stdout. |
+| `MNEME_SUMMARIZER` | `claude -p --no-session-persistence --tools ""` | Compaction command. Reads prompts from stdin and returns summaries on stdout. On Windows, wrap paths containing spaces or an apostrophe (`'`) in double quotes. |
 | `MNEME_SUMMARIZER_CONTEXT` | `200000` | Summarizer context size. Chunks fit within half of this budget. |
 | `MNEME_COMPACT_THRESHOLD` | `400000` | Number of uncompacted tokens that triggers automatic compaction. |
 | `MNEME_FIRST_COMPACT_MIN` | `20000` | Minimum uncompacted tokens for automatic compaction when the storage root has no summary yet. Only settled records can be compacted. |

@@ -357,7 +357,7 @@ def test_mcp_record_redacts_and_reuses_envelope_id(storage, monkeypatch):
         assert result["structuredContent"] == {"id": envelope["id"], "status": "accepted"}
         assert json.loads(result["content"][0]["text"]) == result["structuredContent"]
     inbox, = root.glob("inbox/*/*.jsonl")
-    assert fake_key not in inbox.read_text()
+    assert fake_key not in inbox.read_text(encoding="utf-8")
     row = json.loads(inbox.read_bytes())
     assert row["meta_json"]["redacted"] == {"api_key": 2}
     assert row["meta_json"]["cwd"] == "/Users/fake/project"
@@ -417,12 +417,12 @@ def test_mcp_record_rejects_invalid_fields_and_byte_overflows(storage, monkeypat
 def test_mcp_record_queue_and_unavailable(storage, monkeypatch):
     root, local = storage
     monkeypatch.delenv("MNEME_CAPTURE", raising=False)
-    root.write_text("blocks inbox creation")
+    root.write_text("blocks inbox creation", encoding="utf-8")
     envelope = _prompt("password=synthetic-password")
     replies, stderr = _mcp(_record(envelope))
     assert stderr == "" and replies[1]["result"]["structuredContent"]["status"] == "queued"
     queued, = (local / "queue").glob("*.json")
-    assert "synthetic-password" not in queued.read_text()
+    assert "synthetic-password" not in queued.read_text(encoding="utf-8")
 
     monkeypatch.setenv("MNEME_LOCAL", str(root))
     replies, stderr = _mcp(_record(envelope))
@@ -624,16 +624,16 @@ def test_existing_korean_context_sets_language_across_processes(storage, monkeyp
 
     (mcp_context if first == "mcp" else hook_context)()
     path = local / "setup.json"
-    assert json.loads(path.read_text())["lang"] == "ko"
+    assert json.loads(path.read_text(encoding="utf-8"))["lang"] == "ko"
 
     monkeypatch.setenv("LANG", "en_US.UTF-8")
     mcp_context()
     hook_context()
-    assert json.loads(path.read_text())["via"] == "install"
+    assert json.loads(path.read_text(encoding="utf-8"))["via"] == "install"
     child = subprocess.run([sys.executable, "-c", "from mneme.compact import Config; print(Config.from_env().lang)"],
                            capture_output=True, timeout=10, check=True)
     assert child.stdout.strip() == b"ko"
-    assert json.loads(path.read_text())["lang"] == "ko"
+    assert json.loads(path.read_text(encoding="utf-8"))["lang"] == "ko"
 
 
 def test_backfill_when_active_db_has_no_summary_even_with_many_records(storage, capsys):
@@ -807,7 +807,7 @@ def test_core_prefers_current_project_and_deduplicates_latest_body(storage, caps
     assert json.loads(capsys.readouterr().out)["items"]
 
     monkeypatch.setattr(sys, "stdin", io.StringIO('{"session_id":"new","cwd":"/gone/alpha"}'))
-    assert hooks.hook_main(["claude-code", "session-start"]) == 0
+    assert hooks._run_hook(["claude-code", "session-start"], set_alarm=False) == 0
     result = capsys.readouterr().out
     assert preferred in result and latest in result and newest in result
     assert same not in result and other not in result
@@ -851,7 +851,7 @@ def test_hook_cuts_oversized_current_summary_to_its_tail(storage, capsys, monkey
 
     monkeypatch.setenv("MNEME_IMPORT_HISTORY", "off")
     monkeypatch.setattr(sys, "stdin", io.StringIO('{"session_id":"new","cwd":"/gone/alpha"}'))
-    assert hooks.hook_main(["codex", "session-start"]) == 0
+    assert hooks._run_hook(["codex", "session-start"], set_alarm=False) == 0
     result = capsys.readouterr().out
     assert "alpha" in result and loader.CORE_TEXT["ko"]["clipped"] in result and "최신 구간" in result
     assert "오래된 시작" not in result and _tokens(result) <= 2500
@@ -1056,7 +1056,7 @@ def test_session_start_hook_block_carries_backfill(storage, capsys, monkeypatch)
     _two_generations(root, local)
     _publish_summaries(root, local, 2, [], raw_count=1)
     monkeypatch.setattr(sys, "stdin", io.StringIO('{"session_id":"test"}'))
-    assert hooks.hook_main(["codex", "session-start"]) == 0
+    assert hooks._run_hook(["codex", "session-start"], set_alarm=False) == 0
     out = capsys.readouterr().out
     assert 'db="agent2"' in out and 'backfill="agent1:3"' in out
 

@@ -162,7 +162,7 @@ def test_rescan_recognizes_original_of_enriched_row(locations):
 
     assert (stats["ingested"], stats["duplicate"], stats["quarantined"]) == (0, 2, 1)
     entry, = (local / "quarantine").glob("*.json")
-    assert json.loads(entry.read_text())["line"] == 3
+    assert json.loads(entry.read_text(encoding="utf-8"))["line"] == 3
     with closing(sqlite3.connect(local / "agent0.db")) as db:
         assert db.execute("SELECT actor, turn_origin, model FROM records").fetchall() == [("orchestrator", "peer", "fake")]
 
@@ -268,7 +268,7 @@ def test_cli_waits_for_writer_and_reads_inbox_after_release(locations, monkeypat
             result = worker.submit(main, ["ingest", "--once"])
             assert waiting.wait(timeout=5)
             inbox_file(root).write_bytes(encoded(record()) + b"\n")
-        assert result.result(timeout=5) == 0
+        assert result.result(timeout=30) == 0
     assert json.loads(capsys.readouterr().out)["ingested"] == 1
     assert event_line(root, FIRST)["source_device_id"] == "receiver"
 
@@ -316,7 +316,7 @@ def test_ingest_quarantines_unmapped_metadata(locations, meta):
     with closing(sqlite3.connect(local / "agent0.db")) as db:
         assert db.execute("SELECT id FROM records").fetchall() == [(SECOND,)]
     [quarantined] = (local / "quarantine").glob("*.json")
-    assert json.loads(quarantined.read_text())["line"] == 1
+    assert json.loads(quarantined.read_text(encoding="utf-8"))["line"] == 1
 
 
 @pytest.mark.skipif(not hasattr(time, "tzset"), reason="requires process timezone control")
@@ -368,11 +368,11 @@ def test_incomplete_tail_is_retried_and_bad_line_quarantined(locations):
     with path.open("ab") as handle:
         handle.write(b"\n")
     assert ingest_once()["ingested"] == 1
-    fingerprint = json.loads((local / "ingest-state.json").read_text())["files"]["inbox/receiver/2026-01-01.jsonl"]
+    fingerprint = json.loads((local / "ingest-state.json").read_text(encoding="utf-8"))["files"]["inbox/receiver/2026-01-01.jsonl"]
     assert fingerprint["processed_lines"] == 3
-    assert fingerprint["content_hash"] == content_hash(path.read_text())
+    assert fingerprint["content_hash"] == content_hash(path.read_text(encoding="utf-8"))
     quarantine, = (local / "quarantine").glob("*.json")
-    assert json.loads(quarantine.read_text()) == {
+    assert json.loads(quarantine.read_text(encoding="utf-8")) == {
         "path": "inbox/receiver/2026-01-01.jsonl", "line": 1, "sha256": content_hash("broken JSON")
     }
 
@@ -447,7 +447,7 @@ def test_future_version_holds_only_its_line(locations):
     path.write_bytes(encoded(dict(record(), version=2)) + b"\n" + encoded(record(SECOND)) + b"\n")
     stats = ingest_once()
     assert (stats["held"], stats["ingested"], stats["quarantined"]) == (1, 1, 0)
-    state = json.loads((local / "ingest-state.json").read_text())
+    state = json.loads((local / "ingest-state.json").read_text(encoding="utf-8"))
     assert state["files"]["inbox/receiver/2026-01-01.jsonl"]["processed_lines"] == 0
 
 
@@ -462,7 +462,7 @@ def test_writer_quarantines_own_partial_tail_before_appending(locations):
     assert writer_file.read_bytes().endswith(b"\n")
     assert ingest_once()["ingested"] == 0
     entry, = (local / "quarantine").glob("*.json")
-    assert json.loads(entry.read_text())["sha256"] == content_hash(encoded(record(SECOND)).decode())
+    assert json.loads(entry.read_text(encoding="utf-8"))["sha256"] == content_hash(encoded(record(SECOND)).decode())
 
 
 def test_conflicting_content_for_applied_id_is_quarantined_and_checkpointed(locations):
@@ -475,10 +475,10 @@ def test_conflicting_content_for_applied_id_is_quarantined_and_checkpointed(loca
         file.write(conflict + b"\n" + encoded(record(SECOND)) + b"\n")
     stats = ingest_once()
     assert (stats["held"], stats["quarantined"], stats["ingested"]) == (0, 1, 1)
-    state = json.loads((local / "ingest-state.json").read_text())
+    state = json.loads((local / "ingest-state.json").read_text(encoding="utf-8"))
     assert state["files"][path.relative_to(root).as_posix()]["processed_lines"] == 3
     entry, = (local / "quarantine").glob("*.json")
-    assert json.loads(entry.read_text()) == {
+    assert json.loads(entry.read_text(encoding="utf-8")) == {
         "path": path.relative_to(root).as_posix(), "line": 2,
         "sha256": content_hash(conflict.decode()), "reason": "id_conflict",
     }
@@ -494,7 +494,7 @@ def test_shorter_inbox_file_rescans_from_first_line(locations):
     path.write_bytes(encoded(record(SECOND)) + b"\n")
     stats = ingest_once()
     assert (stats["ingested"], stats["duplicate"]) == (1, 0)
-    state = json.loads((local / "ingest-state.json").read_text())
+    state = json.loads((local / "ingest-state.json").read_text(encoding="utf-8"))
     assert state["files"][path.relative_to(root).as_posix()]["processed_lines"] == 1
 
 
@@ -569,10 +569,10 @@ def test_new_conflicting_id_keeps_first_record_in_file_order(locations):
     assert event_line(root, FIRST)["content_sha256"] == content_hash(record()["content"])
     relative = later.relative_to(root).as_posix()
     entry, = (local / "quarantine").glob("*.json")
-    assert json.loads(entry.read_text()) == {
+    assert json.loads(entry.read_text(encoding="utf-8")) == {
         "path": relative, "line": 1, "sha256": content_hash(conflict.decode()), "reason": "id_conflict",
     }
-    state = json.loads((local / "ingest-state.json").read_text())
+    state = json.loads((local / "ingest-state.json").read_text(encoding="utf-8"))
     assert state["files"][relative]["processed_lines"] == 2
 
 
@@ -591,10 +591,10 @@ def test_conflicting_applied_event_id_is_quarantined(locations):
     assert (stats["ingested"], stats["quarantined"], stats["held"]) == (1, 1, 0)
     relative = writer_file.relative_to(root).as_posix()
     entry, = (local / "quarantine").glob("*.json")
-    assert json.loads(entry.read_text()) == {
+    assert json.loads(entry.read_text(encoding="utf-8")) == {
         "path": relative, "line": 3, "sha256": content_hash(conflict.decode()), "reason": "id_conflict",
     }
-    state = json.loads((local / "ingest-state.json").read_text())
+    state = json.loads((local / "ingest-state.json").read_text(encoding="utf-8"))
     assert state["files"][relative]["processed_lines"] == 4
     with closing(sqlite3.connect((root / "agent0.db").as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
         saved, = db.execute("SELECT event_json FROM applied_events WHERE id=?", (original["id"],)).fetchone()

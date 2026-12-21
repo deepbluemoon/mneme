@@ -1,6 +1,8 @@
 PRAGMA journal_mode = DELETE;
 PRAGMA foreign_keys = ON;
 
+BEGIN;
+
 CREATE TABLE IF NOT EXISTS records (
     id TEXT NOT NULL PRIMARY KEY,
     kind TEXT NOT NULL CHECK (kind IN ('record', 'summary')),
@@ -105,3 +107,5 @@ CREATE TABLE IF NOT EXISTS applied_events (
     id TEXT NOT NULL PRIMARY KEY,
     event_json TEXT NOT NULL CHECK (json_type(event_json) = 'object')
 );
+
+COMMIT;

@@ -203,6 +203,15 @@ def _env_int(name: str, default: int) -> int:
     return int(value) if value else default
 
 
+def _split_command(command: str, *, windows: bool) -> list[str]:
+    if not windows:
+        return shlex.split(command)
+    lexer = shlex.shlex(command, posix=True)
+    lexer.whitespace_split = True
+    lexer.commenters = lexer.escape = ""  # Windows 경로의 역슬래시를 그대로 둔다.
+    return list(lexer)
+
+
 @dataclass(frozen=True)
 class Config:
     threshold: int    # D9: 미압축 원본 합이 이 값을 넘으면 자동 Compact
@@ -231,7 +240,7 @@ class Config:
             settle_hours=_env_int("MNEME_COMPACT_SETTLE_HOURS", 24),
             chunk=_env_int("MNEME_COMPACT_CHUNK_TOKENS", context // 2 - reserve),
             timeout=_env_int("MNEME_SUMMARIZER_TIMEOUT", 600),
-            command=shlex.split(command) if command else DEFAULT_SUMMARIZER,
+            command=_split_command(command, windows=os.name == "nt") if command else DEFAULT_SUMMARIZER,
             retry_hours=float(os.environ.get("MNEME_COMPACT_RETRY_HOURS") or 6),
             period=_env_int("MNEME_COMPACT_PERIOD_TOKENS", 1024),
             project_limit=_env_int("MNEME_COMPACT_PROJECT_TOKENS", 4096),
@@ -253,6 +262,13 @@ def _kill(process: subprocess.Popen) -> None:
     """시간 초과 때 요약기와 그 손자 프로세스까지 끝낸다."""
     try:
         if os.name == "nt":
+            # 손자가 파이프를 물고 있으면 부모만 종료해도 communicate가 끝나지 않는다.
+            taskkill = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "taskkill.exe"
+            try:
+                subprocess.run([taskkill, "/F", "/T", "/PID", str(process.pid)],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
             process.kill()
         else:
             os.killpg(process.pid, signal.SIGKILL)
@@ -268,12 +284,24 @@ def _call(config: Config, prompt: str) -> str:
                                    cwd=_workdir(), start_new_session=os.name != "nt")
     except OSError as error:
         raise Held(f"summarizer_{type(error).__name__}") from None
-    try:
-        stdout, _ = process.communicate(prompt, timeout=config.timeout)
-    except subprocess.TimeoutExpired:
-        _kill(process)
-        process.communicate()
-        raise Held("summarizer_TimeoutExpired") from None
+    if os.name == "nt":
+        # Windows communicate() writes stdin synchronously before checking its timeout.
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            reply = worker.submit(process.communicate, prompt)
+            try:
+                stdout, _ = reply.result(timeout=config.timeout)
+            except TimeoutError:
+                _kill(process)
+                raise Held("summarizer_TimeoutExpired") from None
+    else:
+        try:
+            stdout, _ = process.communicate(prompt, timeout=config.timeout)
+        except subprocess.TimeoutExpired:
+            _kill(process)
+            process.communicate()
+            raise Held("summarizer_TimeoutExpired") from None
     if process.returncode != 0 or not stdout.strip():
         raise Held("summarizer_failed")
     return stdout.strip()

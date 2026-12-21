@@ -12,7 +12,11 @@ concurrency:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -21,4 +25,4 @@ jobs:
           python-version: "3.11"
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: uv sync --locked --extra dev
-      - run: uv run --locked --extra dev pytest -q
+      - run: uv run --locked --extra dev pytest -q --durations=10 --basetemp="${{ runner.temp }}/pytest"

@@ -105,14 +105,14 @@ def test_reclaims_expired_lease_only_for_same_persisted_installation(tmp_path, m
     root.mkdir()
     local.mkdir()
     identity = local / "device_id"
-    identity.write_text("other-installation\n")
+    identity.write_text("other-installation\n", encoding="utf-8")
     path = root / "agent0.db.lock"
     lock.write_json(path, vars(lock.Lease("writer-1", 3, 100, 60)))
     monkeypatch.setattr(lock.time, "time", lambda: 160)
     with pytest.raises(ValueError, match="already held"):
         with lock.acquire(root, local, 0, "writer-1"):
             pass
-    identity.write_text("writer-1\n")
+    identity.write_text("writer-1\n", encoding="utf-8")
     monkeypatch.setattr(lock.time, "time", lambda: 159)
     with pytest.raises(ValueError, match="already held"):
         with lock.acquire(root, local, 0, "writer-1"):

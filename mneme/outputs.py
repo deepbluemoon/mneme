@@ -60,8 +60,8 @@ def relative(cwd, value):
         return
     path = Path(os.path.realpath(path))
     user = Path.home().resolve()
-    roots = {user: "home", Path("/tmp"): "tmp", Path("/private/tmp"): "tmp"}
-    if (tmp := os.getenv("TMPDIR")) and Path(tmp).is_absolute():
+    roots = {user: "home", Path("/tmp").resolve(): "tmp", Path("/private/tmp").resolve(): "tmp"}
+    if (tmp := os.getenv("TMPDIR")) and os.path.isabs(tmp):
         roots[Path(tmp).resolve()] = "tmp"
     project = None
     if base.is_absolute() and base not in roots and base.name:

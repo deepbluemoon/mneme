@@ -28,7 +28,7 @@ def storage(tmp_path, monkeypatch):
     script.write_text(FAKE, encoding="utf-8")
     monkeypatch.setenv("MNEME_HOME", str(root))
     monkeypatch.setenv("MNEME_LOCAL", str(local))
-    monkeypatch.setenv("MNEME_SUMMARIZER", f"{sys.executable} {script}")
+    monkeypatch.setenv("MNEME_SUMMARIZER", f'"{sys.executable}" -X utf8 "{script}"')
     monkeypatch.delenv("MNEME_CAPTURE", raising=False)
     return root, local
 
@@ -57,7 +57,7 @@ def _compact(capsys):
 
 def _rollover_events(root):
     return [json.loads(line) for path in (root / "inbox").glob("*/*.jsonl")
-            for line in path.read_text().splitlines() if '"rollover"' in line]
+            for line in path.read_text(encoding="utf-8").splitlines() if '"rollover"' in line]
 
 
 def _assert_rolled(root, local):
@@ -155,7 +155,7 @@ def test_first_compact_after_rollover_uses_only_latest_archive_summary(storage, 
         assert _db(local / "agent1.db", "SELECT count(*), (SELECT compact_count FROM db_meta) FROM records "
                    "WHERE kind='summary'") == [(0, 0)]
         assert not any('"compact"' in line and '"db_n":1' in line for path in (root / "inbox").glob("*/*.jsonl")
-                       for line in path.read_text().splitlines())
+                       for line in path.read_text(encoding="utf-8").splitlines())
         return
     assert not prompts and plan["chunks"] > 1
     if archive in ("recoverable", "unarchived"):
@@ -269,7 +269,7 @@ def _set(local, sql):
 
 def _compact_events(root):
     return [json.loads(line) for path in (root / "inbox").glob("*/*.jsonl")
-            for line in path.read_text().splitlines() if '"compact"' in line]
+            for line in path.read_text(encoding="utf-8").splitlines() if '"compact"' in line]
 
 
 def test_unapplied_compact_is_replayed_before_ingest_rollover(storage, capsys, monkeypatch):
@@ -311,7 +311,7 @@ def test_unreplayable_compact_blocks_ingest_rollover(storage):
     stats = ingest_once()
     assert stats["blocked"] == "compact_replay_failed" and "rollover" not in stats
     assert store.active_number(root) == 0 and _rollover_events(root) == []
-    assert json.loads((local / "compact-status.json").read_text())["event_id"] == bogus["id"]
+    assert json.loads((local / "compact-status.json").read_text(encoding="utf-8"))["event_id"] == bogus["id"]
 
 
 def test_records_applied_before_crash_are_not_duplicated_into_next_db(storage, capsys, monkeypatch):
@@ -379,7 +379,7 @@ def test_crash_during_compact_triggered_rollover(storage, capsys, monkeypatch, s
     monkeypatch.undo()
     monkeypatch.setenv("MNEME_HOME", str(root))
     monkeypatch.setenv("MNEME_LOCAL", str(local))
-    monkeypatch.setenv("MNEME_SUMMARIZER", "false")
+    monkeypatch.setenv("MNEME_SUMMARIZER", f'"{sys.executable}" -c "raise SystemExit(1)"')
     assert main(["compact", "--force"]) == 0
     assert json.loads(capsys.readouterr().out) == {"rollover": 1, "db_n": 0}
     _assert_rolled(root, local)

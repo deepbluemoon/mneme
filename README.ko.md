@@ -43,7 +43,7 @@ codex plugin marketplace add deepbluemoon/mneme && codex plugin add mneme@mneme
 
 **다른 설치 방법** — 통합 스킬 CLI, CLI만 설치, Cursor·직접 훅 설정, Windows, 데스크톱 앱·IDE는 [docs/INSTALL.ko.md](docs/INSTALL.ko.md)를 보세요.
 
-**CLI만 설치** — `uv tool install git+https://github.com/deepbluemoon/mneme@v0.1.4`
+**CLI만 설치** — `uv tool install git+https://github.com/deepbluemoon/mneme@v0.1.5`
 
 [skills.sh](https://skills.sh/deepbluemoon/mneme/mneme)에도 올라가 있습니다.
 
@@ -225,7 +225,7 @@ Claude Code·Codex 플러그인에는 MCP가 포함됩니다. 수동 등록은 `
 |---|---|---|
 | `MNEME_HOME` | `~/mneme-home` | 저장 루트(DB·inbox). 클라우드 드라이브 폴더로 둘 수 있음 |
 | `MNEME_LOCAL` | `~/.local/share/mneme` | 기기 로컬 상태(캐시·대기열·동의 기록). `MNEME_HOME` 밖이어야 함 |
-| `MNEME_SUMMARIZER` | `claude -p --no-session-persistence --tools ""` | 압축 요약에 쓸 명령(stdin으로 프롬프트, stdout으로 결과) |
+| `MNEME_SUMMARIZER` | `claude -p --no-session-persistence --tools ""` | 압축 요약에 쓸 명령(stdin으로 프롬프트, stdout으로 결과). Windows에서 공백이나 작은따옴표(`'`)가 든 경로는 큰따옴표로 감싼다. |
 | `MNEME_SUMMARIZER_CONTEXT` | `200000` | 요약 모델 컨텍스트. 조각 크기는 이 절반 이하 |
 | `MNEME_COMPACT_THRESHOLD` | `400000` | 자동 압축을 시작하는 미압축 원본 토큰 수 |
 | `MNEME_FIRST_COMPACT_MIN` | `20000` | 저장 루트에 요약이 없을 때 첫 자동 압축에 필요한 최소 미압축 토큰 수. 정착 구간을 지난 원본만 압축 |

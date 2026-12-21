@@ -1,4 +1,5 @@
 """Local MCP tools over newline-delimited JSON-RPC."""
+import errno
 import json
 import os
 import sys
@@ -229,7 +230,7 @@ class Server:
             self.initialized = True
             return {
                 "protocolVersion": requested if requested in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0],
-                "serverInfo": {"name": "mneme", "version": "0.1.4"},
+                "serverInfo": {"name": "mneme", "version": "0.1.5"},
                 "capabilities": {"tools": {}},
             }
         if method not in ("tools/list", "tools/call"):
@@ -320,7 +321,10 @@ def main(argv):
             if reply is not None:
                 sys.stdout.buffer.write(reply + b"\n")
                 sys.stdout.buffer.flush()
-    except BrokenPipeError:
+    except OSError as error:
+        # Windows pipes can report EINVAL when the reader has disconnected.
+        if not isinstance(error, BrokenPipeError) and not (os.name == "nt" and error.errno == errno.EINVAL):
+            raise
         # Interpreter shutdown may retry flushing the buffered response.
         with open(os.devnull, "wb") as sink:
             os.dup2(sink.fileno(), sys.stdout.fileno())

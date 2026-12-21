@@ -69,7 +69,7 @@ def _claude_ai():
 
 def _inbox(root):
     return [json.loads(line) for path in (root / "inbox").glob("*/*.jsonl")
-            for line in path.read_text().splitlines() if '"event"' not in line]
+            for line in path.read_text(encoding="utf-8").splitlines() if '"event"' not in line]
 
 
 def test_chatgpt_user_prompts_on_current_branch_only(tmp_path):
