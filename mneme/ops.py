@@ -15,6 +15,7 @@ from importlib import metadata
 from pathlib import Path
 
 from . import home, ingest, lock, outputs, provenance, rollover, status, store
+from .language import resolve_language
 
 ROW = ("id, kind, created_at, ingested_at, source, actor, session_id, device_id, epoch, content, "
        "token_count, compacted, summary_id, compact_no, work_style, supersedes, prompt_version, base_actor, norm_sha256, dispatched_by, fanout")
@@ -590,8 +591,13 @@ def _home_check():
 
 def _hook_check(channel: str):
     state = status._capture_status(channel)
-    return _check(f"hook_{channel}", "ok" if state == "active" else "warn",
-                  "" if state == "active" else f"hook {state}: mneme install {channel}")
+    name = f"hook_{channel}"
+    if state == "active":
+        return _check(name, "ok")
+    lang = resolve_language(persist=False)
+    localized = {"none": "훅 없음", "unknown": "훅 미상"}
+    label = localized[state] if lang == "ko" else f"hook {state}"
+    return _check(name, "warn", f"{label}: {status.hook_install_hint(channel, lang=lang)}")
 
 
 def _count_check(name: str):

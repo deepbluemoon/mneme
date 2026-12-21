@@ -212,6 +212,29 @@ def test_doctor_on_empty_environment_warns(storage, capsys, monkeypatch):
     assert "세션마다 import" in retention["hint"]
 
 
+@pytest.mark.parametrize(("channel", "variable", "filename"), [
+    ("claude-code", "CLAUDE_CONFIG_DIR", "settings.json"),
+    ("codex", "CODEX_HOME", "hooks.json"),
+])
+@pytest.mark.parametrize(("lang", "instruction", "state"), [
+    ("en", "merge the output", "hook none"),
+    ("ko", "출력을", "훅 없음"),
+])
+def test_hook_install_and_doctor_name_config_destination(storage, tmp_path, capsys, monkeypatch,
+                                                          channel, variable, filename, lang, instruction, state):
+    custom = tmp_path / "custom settings"
+    monkeypatch.setenv(variable, str(custom))
+    monkeypatch.setenv("MNEME_LANG", lang)
+    command = f"mneme install {channel} --dry-run"
+    assert main(["install", channel]) == 1
+    output = capsys.readouterr().out
+    assert command in output and str(custom / filename) in output and instruction in output
+    _, checks = _run(capsys, "doctor", "--json")
+    hint = next(check["hint"] for check in checks if check["check"] == f"hook_{channel}")
+    assert hint.startswith(state)
+    assert command in hint and str(custom / filename) in hint and instruction in hint
+
+
 def test_doctor_fails_when_local_inside_home(storage, capsys, monkeypatch, tmp_path):
     monkeypatch.setenv("MNEME_LOCAL", str(tmp_path / "sync" / "local"))
     code, checks = _run(capsys, "doctor", "--json")

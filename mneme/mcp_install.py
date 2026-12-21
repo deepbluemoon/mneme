@@ -8,12 +8,14 @@ import sys
 import sysconfig
 import tempfile
 import tomllib
+from collections import Counter
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 
 from .device import sync_dir
 from .envelope import json_object
+from .redact import redact_text
 from .signals import claude_home, codex_home
 from .status import claude_settings_path, mneme_plugin_enabled
 
@@ -126,7 +128,8 @@ def _same_server(current, expected):
 
 def _claude_mcp(executable, *args):
     return subprocess.run([executable, "mcp", *args], stdin=subprocess.DEVNULL,
-                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15).returncode == 0
+                          stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                          encoding="utf-8", errors="replace", timeout=15)
 
 
 def _add(path, snippet, claude):
@@ -155,8 +158,19 @@ def _add(path, snippet, claude):
         if _read(path) != original:
             return {"status": "failed"}
         server = entry["mneme"]
-        added = _claude_mcp(claude, "add", "--scope", "user", "mneme", "--", server["command"], *server["args"])
-        return {"status": "added" if added else "failed"}
+        try:
+            completed = _claude_mcp(claude, "add", "--scope", "user", "mneme", "--",
+                                    server["command"], *server["args"])
+        except (OSError, subprocess.SubprocessError) as error:
+            return {"status": "failed", "reason": type(error).__name__}
+        if completed.returncode == 0:
+            return {"status": "added"}
+        reason = f"exit code {completed.returncode}"
+        first_line = completed.stderr.partition("\n")[0]
+        first_line = "".join(char for char in first_line if char.isprintable()).strip()
+        if first_line:
+            reason += f": {redact_text(first_line, Counter())}"
+        return {"status": "failed", "reason": reason}
     servers.update(entry)
     if toml:
         updated = text + ("\n\n" if text else "") + snippet + "\n"
@@ -205,7 +219,7 @@ def _plugin_enabled(name):
         return False
 
 
-def register(*, yes, stream, skipped=(), interactive=True):
+def register(*, yes, stream, lang, skipped=(), interactive=True):
     results = {}
     for name, path, installed in _targets():
         result = {"status": "skipped"}
@@ -218,7 +232,8 @@ def register(*, yes, stream, skipped=(), interactive=True):
                 snippet = _snippet(name, _command())
                 print(f"{name} ({path})", snippet, sep="\n", file=stream)
                 if not yes:
-                    print("mneme MCP를 등록할까요? [y/N] ", end="", file=stream, flush=True)
+                    prompt = "mneme MCP를 등록할까요?" if lang == "ko" else "Register the mneme MCP server?"
+                    print(f"{prompt} [y/N] ", end="", file=stream, flush=True)
                 if yes or sys.stdin.readline().strip().lower() in {"y", "yes"}:
                     result = _register_target(name, path, snippet)
             except (OSError, ValueError, RecursionError, subprocess.SubprocessError):
@@ -227,4 +242,13 @@ def register(*, yes, stream, skipped=(), interactive=True):
         if yes or interactive:
             reason = f" ({result['reason']})" if "reason" in result else ""
             print(f"{name} {result['status']}{reason}", file=stream)
+            if name == "claude-code" and result["status"] == "failed":
+                hint = ("수동으로 등록하려면 mneme install mcp --dry-run을 실행하세요." if lang == "ko" else
+                        "For manual registration, run mneme install mcp --dry-run.")
+                print(hint, file=stream)
+                codex_path = codex_home() / "config.toml"
+                print(f"Claude Code는 claude mcp add --scope user로 등록하거나 {path}에 JSON을 병합하고, "
+                      f"Codex는 {codex_path}에 TOML을 병합하세요." if lang == "ko" else
+                      f"For Claude Code, use claude mcp add --scope user or merge the JSON into {path}. "
+                      f"For Codex, merge the TOML into {codex_path}.", file=stream)
     return results

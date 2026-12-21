@@ -41,7 +41,7 @@ codex plugin marketplace add deepbluemoon/mneme && codex plugin add mneme@mneme
 
 **다른 설치 방법** — 통합 스킬 CLI, CLI만 설치, Cursor·직접 훅 설정, Windows, 데스크톱 앱·IDE는 [docs/INSTALL.ko.md](docs/INSTALL.ko.md)를 보세요.
 
-**CLI만 설치** — `uv tool install git+https://github.com/deepbluemoon/mneme@v0.1.2`
+**CLI만 설치** — `uv tool install git+https://github.com/deepbluemoon/mneme@v0.1.3`
 
 [skills.sh](https://skills.sh/deepbluemoon/mneme/mneme)에도 올라가 있습니다.
 

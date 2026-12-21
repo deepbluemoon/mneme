@@ -117,9 +117,9 @@ def test_first_auto_compact_at_default_minimum(storage, capsys, monkeypatch, cha
     code, result = _run(capsys, "--auto", "--dry-run")
     assert code == 0 and result.get("skipped") == skipped
     if skipped == "below_threshold":
-        assert "more than 400,000" in result["hint"]
+        assert "400,000토큰을 초과" in result["hint"]
     elif skipped != "disabled":
-        assert "at least 20,000" in result["hint"] and "first-compact retention cap" in result["hint"]
+        assert "20,000토큰 이상" in result["hint"] and "첫 압축 보존 상한" in result["hint"]
     preview_targets = result.get("targets")
     code, result = _run(capsys, "--auto")
     assert code == 0 and result.get("skipped") == skipped
@@ -129,17 +129,22 @@ def test_first_auto_compact_at_default_minimum(storage, capsys, monkeypatch, cha
         assert result["compacted"] == preview_targets == 2 and _calls(log)
 
 
-def test_dry_run_explains_first_compact_target_difference(storage, capsys, monkeypatch):
+@pytest.mark.parametrize(("lang", "manual_hint", "auto_hint"), [
+    ("en", "Manual preview", "at least 100 raw tokens"),
+    ("ko", "수동 미리보기", "100토큰 이상"),
+])
+def test_dry_run_explains_first_compact_target_difference(storage, capsys, monkeypatch, lang, manual_hint, auto_hint):
     root, _, log = storage
+    monkeypatch.setenv("MNEME_LANG", lang)
     monkeypatch.setenv("MNEME_COMPACT_KEEP_PER_PROJECT", "1000")
     monkeypatch.setenv("MNEME_FIRST_COMPACT_MIN", "100")
     _publish(root, 3)
     code, manual = _run(capsys, "--dry-run")
     assert code == 0 and manual["skipped"] == "no_settled_targets"
-    assert "mneme compact --auto --dry-run" in manual["hint"]
+    assert manual_hint in manual["hint"] and "mneme compact --auto --dry-run" in manual["hint"]
     code, automatic = _run(capsys, "--auto", "--dry-run")
     assert code == 0 and automatic["targets"] == 2 and not _calls(log)
-    assert "at least 100 raw tokens" in automatic["hint"]
+    assert auto_hint in automatic["hint"]
 
 
 @pytest.mark.parametrize("archived", [False, True])

@@ -22,18 +22,30 @@ def mneme_plugin_enabled(settings) -> bool:
     return isinstance(plugins, dict) and any(k.startswith("mneme@") and v is True for k, v in plugins.items())
 
 
+def hook_settings_path(channel: str) -> Path:
+    if channel == "codex":
+        return codex_home() / "hooks.json"
+    if channel == "cursor":
+        return Path.home() / ".cursor/hooks.json"
+    return claude_settings_path()
+
+
+def hook_install_hint(channel: str, *, lang: str) -> str:
+    command = f"mneme install {channel} --dry-run"
+    path = hook_settings_path(channel)
+    if lang == "ko":
+        return f"{command}을 실행하고 출력을 {path}에 병합하세요."
+    return f"Run {command} and merge the output into {path}."
+
+
 def _capture_status(channel: str) -> str:
+    config = hook_settings_path(channel)
     if channel == "codex":
         from .mcp_install import codex_plugin_enabled
 
-        config = codex_home() / "hooks.json"
         if codex_plugin_enabled(config.with_name("config.toml")):
             # Codex verifies trust against installed hook content at runtime.
             return "unknown"
-    elif channel == "cursor":
-        config = Path.home() / ".cursor/hooks.json"
-    else:
-        config = claude_settings_path()
     try:
         settings = json.loads(config.read_text(encoding="utf-8"))
     except FileNotFoundError:

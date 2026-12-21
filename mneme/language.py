@@ -86,7 +86,7 @@ def ensure_language(settings, *, explicit=None) -> bool:
     return True
 
 
-def resolve_language(*, explicit=None) -> str:
+def resolve_language(*, explicit=None, persist=True) -> str:
     override = os.environ.get("MNEME_LANG")
     if override in SUMMARY_HEADINGS:
         return override
@@ -97,6 +97,9 @@ def resolve_language(*, explicit=None) -> str:
     try:
         if saved := _saved_language(read_settings(path)):
             return saved
+        if not persist:
+            ensure_language(settings)
+            return settings["lang"]
         store.local_path(home.home(), path.parent)
         with lock.wait_local_lock(path.with_suffix(".lock"), timeout=0.5):
             settings = read_settings(path)

@@ -9,6 +9,7 @@ from datetime import date
 from threading import Lock
 
 from . import envelope, loader, store
+from .language import resolve_language
 from .redact import redact_text
 
 TEXT_FIELDS = ("session_id", "work_date", "agent", "project", "actor", "via")
@@ -365,13 +366,16 @@ def _cli(argv, command, run):
     except QueryError as error:
         detail = {"code": error.code, "retryable": error.retryable}
         if command == "search" and not (args["query"] or "").strip():
-            detail["hint"] = "A search query is required. Use mneme search <query>."
+            detail["hint"] = ("검색어가 필요합니다. mneme search <query>를 실행하세요."
+                              if resolve_language() == "ko" else "A search query is required. Use mneme search <query>.")
         print(envelope.encode({"error": detail}).decode(), file=sys.stderr)
         return 2 if error.code == "invalid_field" else 1
     except ValueError:
         error = {"code": "invalid_field", "retryable": False}
         if command == "search":
-            error["hint"] = "Use mneme search -- <query> for a query that starts with '-'."
+            error["hint"] = ("검색어가 '-'로 시작하면 mneme search -- <query>를 실행하세요."
+                             if resolve_language() == "ko" else
+                             "Use mneme search -- <query> for a query that starts with '-'.")
         elif command == "get":
             error["hint"] = """Use mneme get '{"db_n":0,"id":"<id>"}' with db_n and id from search or timeline."""
         print(envelope.encode({"error": error}).decode(), file=sys.stderr)

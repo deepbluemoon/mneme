@@ -260,15 +260,22 @@ def install_main(argv) -> int:
         args = parser.parse_args(argv)
     except ValueError:
         return 1
+    from .language import resolve_language
+
     if args.channel == "mcp":
         from . import mcp_install
 
         if args.dry_run:
             return mcp_install.preview()
-        results = mcp_install.register(yes=False, stream=sys.stdout)
+        results = mcp_install.register(yes=False, stream=sys.stdout, lang=resolve_language(persist=False))
         return int(any(item["status"] in ("failed", "conflict") for item in results.values()))
     if not args.dry_run:
-        print("mneme install requires --dry-run")
+        from .status import hook_install_hint
+
+        lang = resolve_language(persist=False)
+        print("mneme install에는 --dry-run이 필요합니다." if lang == "ko" else
+              "mneme install requires --dry-run")
+        print(hook_install_hint(args.channel, lang=lang))
         return 1
     if args.channel == "cursor":
         source = args.source or "app"

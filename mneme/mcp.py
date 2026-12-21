@@ -229,7 +229,7 @@ class Server:
             self.initialized = True
             return {
                 "protocolVersion": requested if requested in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0],
-                "serverInfo": {"name": "mneme", "version": "0.1.2"},
+                "serverInfo": {"name": "mneme", "version": "0.1.3"},
                 "capabilities": {"tools": {}},
             }
         if method not in ("tools/list", "tools/call"):

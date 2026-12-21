@@ -399,17 +399,23 @@ def test_cursor_hook_dry_run_and_capture(trees, monkeypatch, capsys):
     )
 
 
-@pytest.mark.parametrize(("lang", "start", "compaction", "header", "question"), [
+@pytest.mark.parametrize(("lang", "start", "compaction", "header", "question", "mcp_question", "next_step"), [
     ("en", "mneme stores prompts, subagent instructions, and file paths", "summarizer's input tokens",
-     "Available for import", "Import past history from supported tools?"),
+     "Available for import", "Import past history from supported tools?",
+     "Register the mneme MCP server?", "Run mneme setup --yes"),
     ("ko", "mneme는 프롬프트, 하위 에이전트 지시,", "요약기의 입력 토큰",
-     "가져올 수 있음", "지원 도구의 과거 기록을 가져올까요?"),
+     "가져올 수 있음", "지원 도구의 과거 기록을 가져올까요?",
+     "mneme MCP를 등록할까요?", "mneme setup --yes를 실행하세요"),
 ])
-def test_setup_declined(trees, monkeypatch, capsys, lang, start, compaction, header, question):
+def test_setup_declined(trees, monkeypatch, capsys, lang, start, compaction, header, question, mcp_question, next_step):
     source, home, local = trees
     _write(source.parent / ".claude/projects/project/history.jsonl", [_claude("old prompt")])
+    monkeypatch.setattr(mcp_install, "_targets", lambda: [
+        ("claude-code", source.parent / ".claude.json", True),
+    ])
+    monkeypatch.setattr(mcp_install, "_command", lambda: "mneme")
     monkeypatch.setenv("MNEME_LANG", lang)
-    stdin = io.StringIO("N\n")
+    stdin = io.StringIO("N\nN\n")
     monkeypatch.setattr(stdin, "isatty", lambda: True)
     monkeypatch.setattr(sys, "stdin", stdin)
     assert main(["setup"]) == 0
@@ -419,6 +425,9 @@ def test_setup_declined(trees, monkeypatch, capsys, lang, start, compaction, hea
     assert "Core" in notice[1] and compaction in notice[2]
     assert "MNEME_CAPTURE=off" in notice[3] and "MNEME_IMPORT_HISTORY=off" in notice[3]
     assert output.index(header) < output.index(f"{question} [y/n]")
+    assert f"{mcp_question} [y/N]" in output and next_step in output
+    assert "Found with unsupported history" not in output and "찾았지만 미지원" not in output
+    assert ("about 1 path)" if lang == "en" else "경로 약 1개") in output
     assert not home.exists()
     assert json.loads((local / "setup.json").read_text())["declined"]
 
@@ -445,6 +454,10 @@ def test_noninteractive_setup_leaves_session_start_import_enabled(trees, monkeyp
     _write(transcript, [_claude("synthetic old prompt")])
     monkeypatch.setattr(sys, "stdin", io.StringIO(""))
     monkeypatch.setenv("MNEME_COMPACT", "off")
+    monkeypatch.delenv("MNEME_LANG")
+    assert main(["setup"]) == 0
+    assert "Run mneme setup --yes" in capsys.readouterr().out
+    assert not (local / "setup.json").exists()
     assert main(["setup", "--json"]) == 0
     scan = json.loads(capsys.readouterr().out)
     assert not scan["consented"]
@@ -601,7 +614,11 @@ def test_setup_requests_background_compact_after_ingest(trees, monkeypatch):
     assert len(calls) == 1
 
 
-def test_setup_defers_history_import_when_lock_times_out(trees, monkeypatch, capsys):
+@pytest.mark.parametrize(("lang", "message"), [
+    ("en", "History import is already in progress. Try again when it finishes."),
+    ("ko", "과거 기록 가져오기가 진행 중입니다. 끝난 뒤 다시 실행하세요."),
+])
+def test_setup_defers_history_import_when_lock_times_out(trees, monkeypatch, capsys, lang, message):
     from mneme import setup
 
     wait_local_lock = setup.wait_local_lock
@@ -614,11 +631,40 @@ def test_setup_defers_history_import_when_lock_times_out(trees, monkeypatch, cap
 
     monkeypatch.setattr(setup, "wait_local_lock", busy_history_lock)
     monkeypatch.setattr(setup, "_import_all", lambda *args: pytest.fail("import started with lock held"))
+    monkeypatch.setenv("MNEME_LANG", lang)
     assert main(["setup", "--yes", "--json"]) == 0
     output = capsys.readouterr()
-    assert "가져오기가 진행 중" in output.err and "다시 실행" in output.err
+    assert message in output.err
     result = json.loads(output.out)
     assert result["consented"] and result["imports"] == {} and result["ingest"] is None
+
+
+@pytest.mark.parametrize(("lang", "summary", "ingested"), [
+    ("en", "claude-code: 1 imported, 0 duplicates, 0 errors", "Ingested: 1"),
+    ("ko", "claude-code 추가 1건, 중복 0건, 오류 0건", "적재 1건"),
+])
+def test_setup_localizes_import_totals(trees, monkeypatch, capsys, lang, summary, ingested):
+    source, _, _ = trees
+    _write(source.parent / ".claude/projects/project/history.jsonl", [_claude("Synthetic setup history")])
+    monkeypatch.setenv("MNEME_LANG", lang)
+    monkeypatch.setenv("MNEME_COMPACT", "off")
+    assert main(["setup", "--yes"]) == 0
+    assert capsys.readouterr().out.splitlines()[-2:] == [summary, ingested]
+
+
+@pytest.mark.parametrize(("lang", "variable", "message"), [
+    ("en", "MNEME_IMPORT_HISTORY", "Skipping history import because MNEME_IMPORT_HISTORY=off."),
+    ("en", "MNEME_CAPTURE", "Skipping history import because MNEME_CAPTURE=off."),
+    ("ko", "MNEME_IMPORT_HISTORY", "MNEME_IMPORT_HISTORY=off로 과거 기록을 건너뜁니다."),
+    ("ko", "MNEME_CAPTURE", "MNEME_CAPTURE=off로 가져오기를 건너뜁니다."),
+])
+def test_setup_localizes_disabled_history(trees, monkeypatch, capsys, lang, variable, message):
+    monkeypatch.setenv("MNEME_LANG", lang)
+    monkeypatch.setenv(variable, "off")
+    assert main(["setup", "--yes", "--json"]) == 0
+    output = capsys.readouterr()
+    assert message in output.err.splitlines()
+    assert json.loads(output.out)["ingest"] is None
 
 
 def test_incremental_warns_when_format_changes(trees, capsys):

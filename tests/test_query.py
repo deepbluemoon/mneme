@@ -323,14 +323,19 @@ def test_search_reuses_both_scopes_and_closes_indexes(storage, monkeypatch):
                 index.execute("SELECT 1")
 
 
-def test_search_cli_guides_dash_prefixed_query(storage, capsys):
+@pytest.mark.parametrize(("lang", "missing", "dash"), [
+    ("en", "A search query is required", "Use mneme search -- <query>"),
+    ("ko", "검색어가 필요합니다", "검색어가 '-'로 시작하면 mneme search -- <query>"),
+])
+def test_search_cli_guides_dash_prefixed_query(storage, capsys, monkeypatch, lang, missing, dash):
+    monkeypatch.setenv("MNEME_LANG", lang)
     _publish(storage, 0, (1, {"content": "Example: -foo"}))
     assert main(["search"]) == 2
     error = json.loads(capsys.readouterr().err)["error"]
-    assert error["code"] == "invalid_field" and "query is required" in error["hint"]
+    assert error["code"] == "invalid_field" and missing in error["hint"]
     assert main(["search", "-foo"]) == 2
     error = json.loads(capsys.readouterr().err)["error"]
-    assert error["code"] == "invalid_field" and "mneme search -- <query>" in error["hint"]
+    assert error["code"] == "invalid_field" and dash in error["hint"]
     assert main(["search", "--", "-foo"]) == 0
     assert json.loads(capsys.readouterr().out)["items"][0]["id"] == _id(1)
 

@@ -42,7 +42,8 @@ CORE_TEXT = {
 # 직전 DB 보완이 읽는 컬럼. 무결성 검사를 통과해도 빠져 있으면 보완하지 않는다.
 PRIOR_COLUMNS = ("id, kind, created_at, source, actor, session_id, content, token_count, compacted, "
                  "compact_no, supersedes, summary_id, project, norm_sha256")
-RECORD_FILTER = "kind = 'record' AND compacted = 0 AND actor IN ('user', 'unknown') AND norm_sha256 IS NOT NULL"
+RECORD_FILTER = ("kind = 'record' AND compacted = 0 AND actor IN ('user', 'unknown')"
+                 " AND core_bytes(content) >= 20")
 METADATA_HEADINGS = "|".join(re.escape(headings[0]) for headings in SUMMARY_HEADINGS.values())
 METADATA_SECTION = re.compile(rf"^(?:{METADATA_HEADINGS})[ \t]*\n.*?(?=^#{{1,4}} |\Z)", re.MULTILINE | re.DOTALL)
 
@@ -138,6 +139,10 @@ def _scope(session: str | None) -> tuple[str, tuple]:
     return (" AND session_id = ?", (session,)) if session is not None else ("", ())
 
 
+def _core_bytes(content: str) -> int:
+    return len(" ".join(content.split()).encode("utf-8"))
+
+
 def _summaries(db, number: int, session: str | None, *, legacy_style: bool = False) -> list[dict]:
     where, params = _scope(session)
     style_column = "NULL AS work_style" if legacy_style else "work_style"
@@ -199,7 +204,10 @@ def _record_rows(db, session: str | None, project: str | None):
     where, params = _scope(session)
     return db.execute(f"""
         WITH latest AS (
-            SELECT id, row_number() OVER (PARTITION BY norm_sha256 ORDER BY created_at DESC, id DESC) AS rank
+            SELECT id, row_number() OVER (
+                PARTITION BY norm_sha256, CASE WHEN norm_sha256 IS NULL THEN content END
+                ORDER BY created_at DESC, id DESC
+            ) AS rank
             FROM records WHERE {RECORD_FILTER} AND {store.visible(db)} {where}
         )
         SELECT id, created_at, source, actor, session_id, content, token_count, NULL AS target,
@@ -405,10 +413,13 @@ def _select(payload, db, number, active, prior, work_style, session, budget, pro
         other, visible = other
         if archived and db.execute("SELECT 1 FROM records WHERE id = ?", (row["id"],)).fetchone():
             return True
+        digest = row["norm_sha256"]
+        match = "norm_sha256 = ?" if digest is not None else "norm_sha256 IS NULL AND content = ?"
+        value = digest if digest is not None else row["content"]
         return other is not None and other.execute(f"""
-            SELECT 1 FROM records WHERE {RECORD_FILTER} AND {visible} {where} AND norm_sha256 = ?
+            SELECT 1 FROM records WHERE {RECORD_FILTER} AND {visible} {where} AND {match}
             AND id != ? AND (created_at, id) > (?, ?) LIMIT 1
-        """, (*params, row["norm_sha256"], row["id"], row["created_at"], row["id"])).fetchone() is not None
+        """, (*params, value, row["id"], row["created_at"], row["id"])).fetchone() is not None
 
     active_records = records(db, previous, False)
     archived_records = records(previous, db, True) if previous is not None else ()
@@ -543,6 +554,7 @@ def _load(root: Path, cache: Path, active: int | None, session: str | None, budg
     payload.update(db_n=number, stale=warning is not None, snapshot_at=timestamp)
     with ExitStack() as stack:
         stack.enter_context(closing(db))
+        db.create_function("core_bytes", 1, _core_bytes, deterministic=True)
 
         def archived():
             # 직전 DB는 필요할 때만, 선택 전에 한 번 연다: 경고·stale 표시 비용이 활성 후보 선택에 먼저 반영되게.
@@ -554,6 +566,7 @@ def _load(root: Path, cache: Path, active: int | None, session: str | None, budg
                     payload["stale"] = True
                     payload["warnings"].append("backfill_snapshot_stale")
                 previous.execute(f"SELECT {PRIOR_COLUMNS} FROM records LIMIT 0").fetchall()
+                previous.create_function("core_bytes", 1, _core_bytes, deterministic=True)
                 return previous
             except SNAPSHOT_ERRORS:
                 payload["warnings"].append("backfill_snapshot_unavailable")

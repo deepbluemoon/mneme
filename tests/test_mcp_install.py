@@ -324,6 +324,34 @@ def test_uses_claude_config_dir_for_comparison_backup_and_write(clients, tmp_pat
     assert not list(default.parent.glob(".claude.json.*.bak"))
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX executable fixture")
+@pytest.mark.parametrize(("lang", "custom_config", "instruction"), [
+    ("en", False, "merge the JSON"),
+    ("ko", True, "JSON을 병합"),
+])
+def test_claude_cli_failure_reports_exit_code_and_first_stderr_line(
+    clients, tmp_path, monkeypatch, capsys, lang, custom_config, instruction,
+):
+    claude = tmp_path / "claude"
+    claude.write_text("#!/bin/sh\nprintf '%s\\n' 'Could not update config' 'More details' >&2\nexit 137\n")
+    claude.chmod(0o700)
+    claude_dir = tmp_path / "custom claude" if custom_config else tmp_path
+    if custom_config:
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude_dir))
+    monkeypatch.setenv("MNEME_LANG", lang)
+    monkeypatch.setenv("MNEME_COMPACT", "off")
+
+    assert main(["setup", "--yes", "--json"]) == 1
+    output = capsys.readouterr()
+    reason = "exit code 137: Could not update config"
+    assert json.loads(output.out)["mcp"]["claude-code"] == {"status": "failed", "reason": reason}
+    assert f"claude-code failed ({reason})" in output.err
+    assert "More details" not in output.err and "mneme install mcp --dry-run" in output.err
+    guidance = next(line for line in output.err.splitlines() if "claude mcp add --scope user" in line)
+    assert instruction in guidance
+    assert str(claude_dir / ".claude.json") in guidance and str(clients["codex"]) in guidance
+
+
 @pytest.mark.parametrize("suffix", [".cmd", ".BAT"])
 def test_claude_batch_launcher_uses_file_registration(clients, tmp_path, monkeypatch, capsys, suffix):
     monkeypatch.setattr(mcp_install.shutil, "which", lambda name: str(tmp_path / ("claude" + suffix))

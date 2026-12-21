@@ -163,12 +163,15 @@ def _show_scan(groups, stream, *, lang):
         "unavailable": "No history available for automatic import",
     }
     for key, entries in groups.items():
+        if not entries:
+            continue
         print(labels[key], file=stream)
         for entry in entries:
             sources = entry["sources"]
             count = ""
             if sources:
-                count = f" (경로 약 {sources}개)" if ko else f" (about {sources} paths)"
+                unit = "path" if sources == 1 else "paths"
+                count = f" (경로 약 {sources}개)" if ko else f" (about {sources} {unit})"
             note = f" — {entry['note']}" if "note" in entry else ""
             skip = (" [건너뜀]" if ko else " [skipped]") if entry["skipped"] else ""
             print(f"  {entry['name']}{count}{note}{skip}", file=stream)
@@ -203,8 +206,9 @@ def setup_main(argv):
 
         interactive = sys.stdin.isatty()
         consent = True if args.yes else None
+        lang = resolve_language(explicit=args.lang, persist=False)
+        ko = lang == "ko"
         if not args.json or (interactive and not args.yes):
-            lang = resolve_language(explicit=args.lang)
             if interactive:
                 print(*SETUP_NOTICE[lang], sep="\n", file=stream)
             _show_scan(groups, stream, lang=lang)
@@ -222,14 +226,18 @@ def setup_main(argv):
         if consent is not None or args.lang is not None:
             skipped = _save_decision(path, consent, args.skip, lang=args.lang)
         result["mcp"] = register(yes=args.yes, stream=stream, skipped=skipped.union(args.skip),
-                                 interactive=interactive)
+                                 interactive=interactive, lang=lang)
         status = int(any(item["status"] in ("failed", "conflict") for item in result["mcp"].values()))
         if history_disabled and consent is not None:
-            print("MNEME_IMPORT_HISTORY=off로 과거 기록을 건너뜁니다.", file=stream)
+            print("MNEME_IMPORT_HISTORY=off로 과거 기록을 건너뜁니다." if ko else
+                  "Skipping history import because MNEME_IMPORT_HISTORY=off.", file=stream)
         elif not consent:
-            print("가져오기와 MCP 등록에 모두 동의하면 mneme setup --yes를 실행하세요.", file=stream)
+            message = ("가져오기와 MCP 등록에 모두 동의하면 mneme setup --yes를 실행하세요." if lang == "ko" else
+                       "Run mneme setup --yes to approve both history import and MCP registration.")
+            print(message, file=stream)
         elif capture_disabled():
-            print("MNEME_CAPTURE=off로 가져오기를 건너뜁니다.", file=stream)
+            print("MNEME_CAPTURE=off로 가져오기를 건너뜁니다." if ko else
+                  "Skipping history import because MNEME_CAPTURE=off.", file=stream)
         else:
             with ExitStack() as stack:
                 try:
@@ -237,7 +245,8 @@ def setup_main(argv):
                 except OSError as error:
                     if not local_lock_busy(error):
                         raise
-                    print("과거 기록 가져오기가 진행 중입니다. 끝난 뒤 다시 실행하세요.", file=stream)
+                    print("과거 기록 가져오기가 진행 중입니다. 끝난 뒤 다시 실행하세요." if ko else
+                          "History import is already in progress. Try again when it finishes.", file=stream)
                 else:
                     result["imports"] = _import_all(detected, skipped)
                     result["ingest"] = ingest_pending()
@@ -249,8 +258,11 @@ def setup_main(argv):
                 status |= int(any(stats["errors"] for stats in result["imports"].values()))
                 if not args.json:
                     for name, stats in result["imports"].items():
-                        print(f"{name} 추가 {stats['accepted']}건, 중복 {stats['duplicate']}건, 오류 {stats['errors']}건")
-                    print(f"적재 {result['ingest']['ingested']}건")
+                        accepted, duplicate, errors = stats["accepted"], stats["duplicate"], stats["errors"]
+                        print(f"{name} 추가 {accepted}건, 중복 {duplicate}건, 오류 {errors}건" if ko else
+                              f"{name}: {accepted} imported, {duplicate} duplicates, {errors} errors")
+                    ingested = result["ingest"]["ingested"]
+                    print(f"적재 {ingested}건" if ko else f"Ingested: {ingested}")
     except (OSError, ValueError, sqlite3.Error) as error:
         print(f"mneme setup: {type(error).__name__}", file=sys.stderr)
         status = 1

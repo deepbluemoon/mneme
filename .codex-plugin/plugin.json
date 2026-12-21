@@ -1,6 +1,6 @@
 {
   "name": "mneme",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Personal context across coding agents: capture, compact, and re-inject your prompts locally.",
   "author": {"name": "deepbluemoon"},
   "repository": "https://github.com/deepbluemoon/mneme",

@@ -41,7 +41,7 @@ codex plugin marketplace add deepbluemoon/mneme && codex plugin add mneme@mneme
 
 **Other ways to install** — Skills CLI, standalone CLI, Cursor and manual hooks, Windows, desktop apps and IDEs: see [docs/INSTALL.md](docs/INSTALL.md).
 
-**CLI only** — `uv tool install git+https://github.com/deepbluemoon/mneme@v0.1.2`
+**CLI only** — `uv tool install git+https://github.com/deepbluemoon/mneme@v0.1.3`
 
 Also listed on [skills.sh](https://skills.sh/deepbluemoon/mneme/mneme).
 

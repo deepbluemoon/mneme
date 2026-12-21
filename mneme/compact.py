@@ -926,14 +926,19 @@ def _dry_run(config, root, local, number, *, auto, force) -> dict:
     if count >= limit:
         result["skipped"] = "max_compact_reached"
         return result
+    ko = config.lang == "ko"
     if first:
-        result["hint"] = f"First compaction requires at least {config.first_min:,} raw tokens and no previous summary."
+        result["hint"] = (f"첫 압축은 이전 요약이 없고 원본이 {config.first_min:,}토큰 이상일 때 실행됩니다." if ko else
+                          f"First compaction requires at least {config.first_min:,} raw tokens and no previous summary.")
         if not force:
-            result["hint"] += " The first-compact retention cap applies."
+            result["hint"] += " 첫 압축 보존 상한이 적용됩니다." if ko else " The first-compact retention cap applies."
     elif auto:
-        result["hint"] = f"Automatic compaction requires more than {config.threshold:,} uncompacted tokens."
+        result["hint"] = (f"자동 압축은 미압축 원본이 {config.threshold:,}토큰을 초과할 때 실행됩니다." if ko else
+                          f"Automatic compaction requires more than {config.threshold:,} uncompacted tokens.")
     else:
-        result["hint"] = ("Manual preview skips the automatic threshold and first-compact retention cap. "
+        result["hint"] = ("수동 미리보기는 자동 압축 기준과 첫 압축 보존 상한을 적용하지 않습니다. "
+                          "자동 압축 대상을 보려면 mneme compact --auto --dry-run을 실행하세요." if ko else
+                          "Manual preview skips the automatic threshold and first-compact retention cap. "
                           "Use mneme compact --auto --dry-run to preview automatic target selection.")
     if isinstance(plan, str):
         result["skipped"] = plan

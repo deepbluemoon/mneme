@@ -768,6 +768,19 @@ def test_hook_without_summary_keeps_only_three_recent_records(storage, capsys):
     assert "위임 지시" not in hook
 
 
+def test_core_filters_by_normalized_utf8_size_and_compares_digestless_bodies(storage, capsys):
+    root, _ = storage
+    korean = "합성 표의 제목만 새 색으로 바꿔줘"
+    spaced = korean.replace("합성 ", "합성  ")
+    english = "123456789 0123456789"
+    assert len(korean) == 19 and store.input_digest(korean) is None
+    _publish_records(root, *({"content": body} for body in (
+        korean, spaced, korean, "승인", "ok", "123456789   012345678", english,
+    )))
+    core = json.loads(_context(capsys, "--format", "json"))
+    assert [row["content"] for row in core["records"]] == [spaced, korean, english]
+
+
 def test_core_prefers_current_project_and_deduplicates_latest_body(storage, capsys, monkeypatch):
     import io
 
@@ -785,12 +798,12 @@ def test_core_prefers_current_project_and_deduplicates_latest_body(storage, caps
                      {"content": latest, "session_id": "B", "meta_json": {"version": 1, "project": "alpha"}},
                      {"content": other, "session_id": "C", "meta_json": {"version": 1, "project": "beta"}},
                      {"content": newest, "meta_json": {"version": 1, "project": "beta"}},
-                     {"content": "짧은 지시 확인"})
+                     {"content": "색 변경 확인"})
     core = json.loads(_context(capsys, "--format", "json", "--session", "A"))
     assert [row["content"] for row in core["records"]] == [preferred]
     (_, reply), _ = _query_calls(("context", {"session_id": "A"}))
     assert reply["result"]["structuredContent"]["records"] == core["records"]
-    assert main(["search", "짧은 지시 확인"]) == 0
+    assert main(["search", "색 변경 확인"]) == 0
     assert json.loads(capsys.readouterr().out)["items"]
 
     monkeypatch.setattr(sys, "stdin", io.StringIO('{"session_id":"new","cwd":"/gone/alpha"}'))
@@ -1070,12 +1083,13 @@ def test_record_backfill_display_order_follows_created_at(storage, capsys):
     assert md.index("활성 과거 시각을 기준으로 표시 순서를 검증한다.") < md.index("직전 최신 시각을 기준으로 표시 순서를 검증한다.")
 
 
-def test_record_backfill_keeps_newest_duplicate_across_generations(storage, capsys):
+@pytest.mark.parametrize("body", [PRIOR_RECORD, "합성 표의 제목만 새 색으로 바꿔줘"])
+def test_record_backfill_keeps_newest_duplicate_across_generations(storage, capsys, body):
     root, local = storage
-    _publish_records(root, {"content": PRIOR_RECORD})
-    _publish_summaries(root, local, 1, [], raw_count=1, raw_content=PRIOR_RECORD)
+    _publish_records(root, {"content": body})
+    _publish_summaries(root, local, 1, [], raw_count=1, raw_content=body)
     core = json.loads(_context(capsys, "--format", "json"))
-    assert [row["content"] for row in core["records"]] == [PRIOR_RECORD]
+    assert [row["content"] for row in core["records"]] == [body]
     assert core["backfill"] == "agent0:0+r1"
 
 

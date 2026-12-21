@@ -15,7 +15,7 @@ npx skills add deepbluemoon/mneme --skill mneme
 **Standalone CLI**
 
 ```sh
-uv tool install git+https://github.com/deepbluemoon/mneme@v0.1.2
+uv tool install git+https://github.com/deepbluemoon/mneme@v0.1.3
 ```
 
 On the first turn, the standalone skill looks for the CLI on PATH and in `uv tool dir --bin`. If the CLI is missing or the channel reports `capture: none`, the agent asks once before installing the CLI or running `mneme setup --yes`. Setup registers local MCP for detected clients and imports supported history. It adds no hooks. The agent saves a refusal in `setup.json` and skips the prompt and setup if a decision already exists or `MNEME_CAPTURE=off`. Set `MNEME_IMPORT_HISTORY=off` to skip history only.
