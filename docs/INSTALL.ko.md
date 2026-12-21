@@ -30,7 +30,7 @@ CLI를 먼저 설치한 뒤 아래 명령으로 설정을 미리 보고 사용 �
 | Codex | `mneme install codex --dry-run` | `~/.codex/hooks.json` |
 | Cursor | `mneme install cursor --dry-run` | `~/.cursor/hooks.json` |
 
-플러그인 훅과 직접 등록한 훅 중 한 가지만 사용하세요. Codex 훅은 `/hooks`에서 검토하고 신뢰합니다. 가져오기 경로는 도구와 OS에 따라 다릅니다. 자동 압축은 기본적으로 `claude` CLI를 사용하며 [설정](../README.ko.md#-설정)에서 변경할 수 있습니다.
+플러그인 훅과 직접 등록한 훅 중 한 가지만 사용하세요. Codex 훅은 `/hooks`에서 검토하고 신뢰합니다. 가져오기 경로는 도구와 OS에 따라 다릅니다. 자동 압축은 기본적으로 `claude` CLI를 사용하며 [설정](../README.ko.md#%EF%B8%8F-설정)에서 변경할 수 있습니다.
 
 ## Windows
 

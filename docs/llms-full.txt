@@ -4,7 +4,7 @@ Website: https://deepbluemoon.github.io/mneme/
 
 === README.md ===
 
-**English** | [한국어](README.ko.md)
+**English** | [한국어](https://github.com/deepbluemoon/mneme/blob/main/README.ko.md)
 
 
 
@@ -20,7 +20,7 @@ mneme gives your coding agents context across sessions. It records the prompts y
 
 ## Install in 30 seconds
 
-> **Before installing.** Installing a plugin or hook consents to history import on first session start. The standalone skill asks once before installing the CLI or running setup. Set `MNEME_IMPORT_HISTORY=off` before first launch to skip history import, or `MNEME_CAPTURE=off` to stop capture and skip skill setup. Use `mneme setup` to choose tools individually. Core, retrieved records, and records selected for compaction go to the models you use. See [Privacy](#-privacy).
+> **Before installing.** Installing a plugin or hook consents to history import on first session start. The standalone skill asks once before installing the CLI or running setup. Set `MNEME_IMPORT_HISTORY=off` before first launch to skip history import, or `MNEME_CAPTURE=off` to stop capture and skip skill setup. Use `mneme setup` to choose tools individually. Core, retrieved records, and records selected for compaction go to the models you use. See [Privacy](https://github.com/deepbluemoon/mneme/blob/main/README.md#-privacy).
 
 **Claude Code** — Run these two commands in order inside Claude Code.
 
@@ -38,7 +38,7 @@ mneme gives your coding agents context across sessions. It records the prompts y
 codex plugin marketplace add deepbluemoon/mneme && codex plugin add mneme@mneme
 ```
 
-**Other ways to install** — Skills CLI, standalone CLI, Cursor and manual hooks, Windows, desktop apps and IDEs: see [docs/INSTALL.md](docs/INSTALL.md).
+**Other ways to install** — Skills CLI, standalone CLI, Cursor and manual hooks, Windows, desktop apps and IDEs: see [docs/INSTALL.md](https://github.com/deepbluemoon/mneme/blob/main/docs/INSTALL.md).
 
 **CLI only** — `uv tool install git+https://github.com/deepbluemoon/mneme@v0.1.4`
 
@@ -87,9 +87,9 @@ Full Core: mneme context --profile cloud
 
 mneme saves the language for Core and new summaries on first use. It detects English or Korean from existing summaries and working preferences, then checks the system locale if there is no stored text to use. Change the saved language with `mneme setup --lang en` or `mneme setup --lang ko`. Use `MNEME_LANG=en` or `MNEME_LANG=ko` for a temporary override. Prompts appear as written. Older summary sections keep their language until compaction shortens them.
 
-[Quick start](#-quick-start) · [How it works](#-how-it-works) · [Usage](#-usage) · [Supported tools](#-supported-tools) · [Privacy](#-privacy) · [Troubleshooting](#-troubleshooting)
+[Quick start](https://github.com/deepbluemoon/mneme/blob/main/README.md#-quick-start) · [How it works](https://github.com/deepbluemoon/mneme/blob/main/README.md#-how-it-works) · [Usage](https://github.com/deepbluemoon/mneme/blob/main/README.md#%EF%B8%8F-usage) · [Supported tools](https://github.com/deepbluemoon/mneme/blob/main/README.md#-supported-tools) · [Privacy](https://github.com/deepbluemoon/mneme/blob/main/README.md#-privacy) · [Troubleshooting](https://github.com/deepbluemoon/mneme/blob/main/README.md#-troubleshooting)
 
-[Detailed import and upgrade guide (Korean)](docs/USAGE.md)
+[Detailed import and upgrade guide (Korean)](https://github.com/deepbluemoon/mneme/blob/main/docs/USAGE.md)
 
 ---
 
@@ -270,10 +270,10 @@ Yes. Install the plugin in each. Both write to the same store, so work started i
 **How many tokens does it use?**
 The Core injected at session start is short: up to about 2,500 estimated tokens in Codex and 10,000 UTF-16 code units in Claude Code. The full Core that an agent requests with `mneme context` or MCP has a default estimated budget of 6,000 tokens (`cloud`) or 3,000 (`local`). After a conversation compaction, only the short Core is injected again.
 
-The first compaction after installation sends imported history to your summarizer once; see [cost of the first compaction](#install-in-30-seconds).
+The first compaction after installation sends imported history to your summarizer once; see [cost of the first compaction](https://github.com/deepbluemoon/mneme/blob/main/README.md#install-in-30-seconds).
 
 **Which tools are supported?**
-See [Supported tools](#-supported-tools) for live capture and history import by tool.
+See [Supported tools](https://github.com/deepbluemoon/mneme/blob/main/README.md#-supported-tools) for live capture and history import by tool.
 
 ## 🩺 Troubleshooting
 
@@ -306,19 +306,19 @@ uv venv .venv && uv pip install -e ".[dev]" --python .venv/bin/python
 .venv/bin/python -m pytest -q
 ```
 
-Tests use temporary `MNEME_HOME` and `MNEME_LOCAL` directories. See the [design decisions](docs/design/00-decisions.md) and the [adapter and upgrade guide (Korean)](docs/USAGE.md).
+Tests use temporary `MNEME_HOME` and `MNEME_LOCAL` directories. See the [design decisions](https://github.com/deepbluemoon/mneme/blob/main/docs/design/00-decisions.md) and the [adapter and upgrade guide (Korean)](https://github.com/deepbluemoon/mneme/blob/main/docs/USAGE.md).
 
 Issues and pull requests are welcome. Use synthetic prompts in reports and tests.
 
 ## 📄 License
 
-[MIT](LICENSE) © deepbluemoon
+[MIT](https://github.com/deepbluemoon/mneme/blob/main/LICENSE) © deepbluemoon
 
 === docs/USAGE.md (import and upgrade details, Korean) ===
 
 # mneme 가져오기·업그레이드 세부
 
-사용설명서는 [README](../README.md). 이 문서는 도구별 가져오기 동작과 업그레이드 절차를 적는다.
+사용설명서는 [README](https://github.com/deepbluemoon/mneme/blob/main/README.md). 이 문서는 도구별 가져오기 동작과 업그레이드 절차를 적는다.
 
 `mneme context --format json`의 `used_tokens`는 데이터가 있을 때 필드명과 메타데이터를 포함해 직렬화한 JSON 전체의 토큰 추정치이며, Markdown 머리말의 `tokens`는 Markdown 출력의 토큰 추정치다.
 
@@ -339,3 +339,7 @@ agy, VS Code Chat, Copilot CLI와 Cursor의 가져오기는 `mneme setup`과 증
 업그레이드 전에는 DB와 inbox를 백업하고 원본이 남아 있는지 확인한다. Codex 가져오기 ID와 actor 판정 기준이 바뀌었으므로 기존 DB와 inbox의 옛 가져오기 줄(`meta_json.via = transcript`)을 비운 뒤 원본에서 다시 가져온다. 훅 등 다른 경로로 수집한 원본은 보존한다. agy는 history 기준 ID로 가져왔거나 transcript의 `<USER_REQUEST>` 포장이 남은 줄(`via=transcript`, `agent=agy`)을 같은 방법으로 비운 뒤 `mneme import agy`와 `mneme ingest --once`로 다시 가져온다.
 
 출처 연결(D29)로 `records`에 `base_actor`·`norm_sha256`·`dispatched_by`·`fanout` 컬럼과 `dispatches` 표가 생겼다. 옛 DB는 "옛 스키마" 오류로 거부되므로 `mneme rebuild --apply`로 다시 만들고, 이미 가져온 기록의 보낸 글을 모으려면 `mneme import claude-code`·`mneme import codex`를 한 번 더 실행한다(프롬프트는 중복으로 건너뛰고 `inbox/<device>/dispatches/` 묶음만 새로 생긴다). 다른 세션으로 보낸 셸 인자·서브 에이전트 프롬프트와 같은 입력은 `actor=orchestrator`가 되고 `dispatched_by`에 보낸 세션이 남는다. 근거 판정 전 actor는 `base_actor`에 있다. 원문은 저장하지 않고 해시만 남긴다. 업그레이드 전에 이미 보관된 DB에는 출처 연결을 넣지 않는다.
+
+## 개발자
+
+소개 사이트(`docs/index.html`, `docs/ko/index.html`)와 `llms.txt`·`docs/llms-full.txt`·`docs/sitemap.xml`은 README·`docs/USAGE.md`·`pyproject.toml` 버전에서 `python3 tools/gen_site.py`로 다시 만든다.

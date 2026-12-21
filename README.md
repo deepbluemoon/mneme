@@ -90,7 +90,7 @@ Full Core: mneme context --profile cloud
 
 mneme saves the language for Core and new summaries on first use. It detects English or Korean from existing summaries and working preferences, then checks the system locale if there is no stored text to use. Change the saved language with `mneme setup --lang en` or `mneme setup --lang ko`. Use `MNEME_LANG=en` or `MNEME_LANG=ko` for a temporary override. Prompts appear as written. Older summary sections keep their language until compaction shortens them.
 
-[Quick start](#-quick-start) · [How it works](#-how-it-works) · [Usage](#-usage) · [Supported tools](#-supported-tools) · [Privacy](#-privacy) · [Troubleshooting](#-troubleshooting)
+[Quick start](#-quick-start) · [How it works](#-how-it-works) · [Usage](#%EF%B8%8F-usage) · [Supported tools](#-supported-tools) · [Privacy](#-privacy) · [Troubleshooting](#-troubleshooting)
 
 [Detailed import and upgrade guide (Korean)](docs/USAGE.md)
 

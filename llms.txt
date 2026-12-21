@@ -11,14 +11,14 @@ mneme records the prompts you type in Claude Code, Codex, Cursor, and agy (not t
 
 ## Usage
 
-- [Usage](https://github.com/deepbluemoon/mneme#-usage): CLI commands such as `mneme context`, `mneme search`, `mneme forget`, `mneme project alias`, `mneme compact`
+- [Usage](https://github.com/deepbluemoon/mneme#%EF%B8%8F-usage): CLI commands such as `mneme context`, `mneme search`, `mneme forget`, `mneme project alias`, `mneme compact`
 - [How it works](https://github.com/deepbluemoon/mneme#-how-it-works): capture, import, summarization, Core injection, MCP tools
 - [Supported tools](https://github.com/deepbluemoon/mneme#-supported-tools): history import, live capture, and Core per tool
 - [Import and upgrade details (Korean)](https://github.com/deepbluemoon/mneme/blob/main/docs/USAGE.md): per-tool import behavior and upgrade steps
 
 ## Configuration
 
-- [Configuration](https://github.com/deepbluemoon/mneme#-configuration): environment variables such as `MNEME_HOME`, `MNEME_CAPTURE`, `MNEME_SUMMARIZER`, `MNEME_COMPACT_*`
+- [Configuration](https://github.com/deepbluemoon/mneme#%EF%B8%8F-configuration): environment variables such as `MNEME_HOME`, `MNEME_CAPTURE`, `MNEME_SUMMARIZER`, `MNEME_COMPACT_*`
 
 ## Privacy
 

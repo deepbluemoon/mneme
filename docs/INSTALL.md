@@ -30,7 +30,7 @@ Install the CLI, preview the appropriate hooks, and merge the output into your u
 | Codex | `mneme install codex --dry-run` | `~/.codex/hooks.json` |
 | Cursor | `mneme install cursor --dry-run` | `~/.cursor/hooks.json` |
 
-Choose either the plugin hooks or manually registered hooks for each client to avoid recording twice. Review and trust Codex hooks in `/hooks`. Import availability depends on your tool and OS. Automatic compaction uses the `claude` CLI by default. See [Configuration](../README.md#-configuration) to choose another summarizer.
+Choose either the plugin hooks or manually registered hooks for each client to avoid recording twice. Review and trust Codex hooks in `/hooks`. Import availability depends on your tool and OS. Automatic compaction uses the `claude` CLI by default. See [Configuration](../README.md#%EF%B8%8F-configuration) to choose another summarizer.
 
 ## Windows
 

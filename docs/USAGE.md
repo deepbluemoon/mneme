@@ -21,3 +21,7 @@ agy, VS Code Chat, Copilot CLI와 Cursor의 가져오기는 `mneme setup`과 증
 업그레이드 전에는 DB와 inbox를 백업하고 원본이 남아 있는지 확인한다. Codex 가져오기 ID와 actor 판정 기준이 바뀌었으므로 기존 DB와 inbox의 옛 가져오기 줄(`meta_json.via = transcript`)을 비운 뒤 원본에서 다시 가져온다. 훅 등 다른 경로로 수집한 원본은 보존한다. agy는 history 기준 ID로 가져왔거나 transcript의 `<USER_REQUEST>` 포장이 남은 줄(`via=transcript`, `agent=agy`)을 같은 방법으로 비운 뒤 `mneme import agy`와 `mneme ingest --once`로 다시 가져온다.
 
 출처 연결(D29)로 `records`에 `base_actor`·`norm_sha256`·`dispatched_by`·`fanout` 컬럼과 `dispatches` 표가 생겼다. 옛 DB는 "옛 스키마" 오류로 거부되므로 `mneme rebuild --apply`로 다시 만들고, 이미 가져온 기록의 보낸 글을 모으려면 `mneme import claude-code`·`mneme import codex`를 한 번 더 실행한다(프롬프트는 중복으로 건너뛰고 `inbox/<device>/dispatches/` 묶음만 새로 생긴다). 다른 세션으로 보낸 셸 인자·서브 에이전트 프롬프트와 같은 입력은 `actor=orchestrator`가 되고 `dispatched_by`에 보낸 세션이 남는다. 근거 판정 전 actor는 `base_actor`에 있다. 원문은 저장하지 않고 해시만 남긴다. 업그레이드 전에 이미 보관된 DB에는 출처 연결을 넣지 않는다.
+
+## 개발자
+
+소개 사이트(`docs/index.html`, `docs/ko/index.html`)와 `llms.txt`·`docs/llms-full.txt`·`docs/sitemap.xml`은 README·`docs/USAGE.md`·`pyproject.toml` 버전에서 `python3 tools/gen_site.py`로 다시 만든다.
