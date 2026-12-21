@@ -20,6 +20,7 @@ from mneme import ingest, lock, mcp_install, outputs, rollover
 from mneme.cli import main
 from mneme.envelope import validate
 from mneme.ingest import ingest_once
+from mneme.language import resolve_language
 
 TS = "2026-01-02T03:04:05.123Z"
 SESSION = "019b76da-a800-7001-8000-000000000001"
@@ -42,6 +43,8 @@ def trees(tmp_path, monkeypatch):
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     monkeypatch.setenv("MNEME_HOME", str(home))
     monkeypatch.setenv("MNEME_LOCAL", str(local))
+    monkeypatch.setenv("MNEME_LANG", "en")
+    monkeypatch.setenv("LC_ALL", "en_US.UTF-8")
     monkeypatch.delenv("MNEME_CAPTURE", raising=False)
     monkeypatch.delenv("MNEME_IMPORT_HISTORY", raising=False)
     find_executable = mcp_install.shutil.which
@@ -129,8 +132,117 @@ def test_setup_scan_only_reads_metadata(trees, monkeypatch, capsys):
     assert "mneme setup --yes" in output.err
     assert not home.exists()
     assert json.loads((local / "setup.json").read_text()) == {
-        "skip": [], "declined": True, "consented_at": None,
+        "skip": [], "declined": True, "consented_at": None, "lang": "en",
     }
+
+
+def test_setup_persists_first_language_and_accepts_an_explicit_change(trees, monkeypatch, capsys):
+    _, _, local = trees
+    monkeypatch.delenv("MNEME_LANG")
+    monkeypatch.setenv("LC_ALL", "ko_KR.UTF-8")
+    assert main(["setup", "--json"]) == 0
+    path = local / "setup.json"
+    assert json.loads(path.read_text())["lang"] == "ko"
+
+    monkeypatch.setenv("LC_ALL", "en_US.UTF-8")
+    assert main(["setup", "--json"]) == 0
+    assert resolve_language() == "ko"
+    assert main(["setup", "--json", "--lang", "en"]) == 0
+    assert json.loads(path.read_text())["lang"] == "en"
+    assert resolve_language() == "en"
+    capsys.readouterr()
+
+
+def test_system_language_resolution_order(trees, monkeypatch):
+    from mneme import language
+
+    for key in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        monkeypatch.delenv(key, raising=False)
+    with monkeypatch.context() as patch:
+        patch.setattr(language.sys, "platform", "linux")
+        assert language._system_language() == "en"
+    with monkeypatch.context() as patch:
+        patch.setattr(language.sys, "platform", "win32")
+        patch.setattr(language.locale, "getlocale", lambda: ("Korean_Korea", "949"))
+        assert language._system_language() == "ko"
+
+    monkeypatch.setenv("LANG", "en_US.UTF-8")
+    assert language._system_language() == "en"
+    monkeypatch.setenv("LC_MESSAGES", "ko-KR")
+    assert language._system_language() == "ko"
+    monkeypatch.setenv("LC_ALL", "C.UTF-8")
+    assert language._system_language() == "en"
+
+
+@pytest.mark.parametrize("apple_languages_available", [True, False])
+def test_macos_language_without_locale_env(trees, monkeypatch, apple_languages_available):
+    from mneme import language
+
+    for key in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        monkeypatch.delenv(key, raising=False)
+
+    def defaults(args, **options):
+        assert args[:3] == ["defaults", "read", "-g"]
+        if args[3] == "AppleLanguages":
+            if not apple_languages_available:
+                raise subprocess.CalledProcessError(1, args)
+            return SimpleNamespace(stdout='(\n    "ko-KR",\n    "en-US"\n)\n')
+        assert args[3] == "AppleLocale"
+        return SimpleNamespace(stdout="ko_KR\n")
+
+    monkeypatch.setattr(language.sys, "platform", "darwin")
+    monkeypatch.setattr(language.subprocess, "run", defaults)
+    assert language._system_language() == "ko"
+
+
+def test_temporary_override_is_never_saved(trees, monkeypatch, capsys):
+    from mneme.setup import _history_config
+
+    _, _, local = trees
+    monkeypatch.setenv("LC_ALL", "ko_KR.UTF-8")
+    path = local / "setup.json"
+    assert resolve_language() == "en"
+    assert not path.exists()
+    assert main(["setup", "--json"]) == 0
+    assert _history_config()["lang"] == "ko"
+    assert resolve_language() == "en"
+    monkeypatch.setenv("MNEME_LANG", "invalid")
+    assert resolve_language() == "ko"
+    assert json.loads(path.read_text())["lang"] == "ko"
+    capsys.readouterr()
+
+
+@pytest.mark.parametrize("failure", ["lock", "write"])
+def test_language_uses_detected_preference_without_saving_on_io_failure(trees, monkeypatch, failure):
+    _, _, local = trees
+    monkeypatch.delenv("MNEME_LANG")
+    monkeypatch.setenv("LC_ALL", "ko_KR.UTF-8")
+
+    def fail(*args, **kwargs):
+        if failure == "lock":
+            assert kwargs["timeout"] == 0.5
+            raise BlockingIOError(errno.EAGAIN, "setup.lock busy")
+        raise OSError(errno.ENOSPC, "write failed")
+
+    monkeypatch.setattr(lock, "wait_local_lock" if failure == "lock" else "write_json", fail)
+    assert resolve_language() == "ko"
+    assert not (local / "setup.json").exists()
+
+
+def test_language_uses_system_preference_without_saving_when_history_scan_fails(trees, monkeypatch):
+    _, root, local = trees
+    monkeypatch.delenv("MNEME_LANG")
+    monkeypatch.setenv("LC_ALL", "ko_KR.UTF-8")
+    glob = type(root).glob
+
+    def fail_history_scan(path, pattern):
+        if path == root and pattern == "agent*.db":
+            raise PermissionError(errno.EACCES, "history directory unavailable")
+        return glob(path, pattern)
+
+    monkeypatch.setattr(type(root), "glob", fail_history_scan)
+    assert resolve_language() == "ko"
+    assert not (local / "setup.json").exists()
 
 
 def test_cursor_imports_from_snapshot_with_wal(trees, monkeypatch, capsys):
@@ -354,10 +466,10 @@ def test_incremental_skips_history_when_disabled(trees, monkeypatch, capsys, dec
     assert json.loads(output.out) == {}
     assert not root.exists()
     if decision == "declined":
-        assert path.read_bytes() == original
+        assert json.loads(path.read_text()) == {**json.loads(original), "lang": "en"}
     elif decision == "history_off":
         assert json.loads(path.read_text()) == {
-            "skip": [], "via": "install", "declined": True, "consented_at": None,
+            "skip": [], "via": "install", "declined": True, "consented_at": None, "lang": "en",
         }
         monkeypatch.delenv("MNEME_IMPORT_HISTORY")
         assert main(["import", "--all", "--incremental"]) == 0
@@ -366,14 +478,20 @@ def test_incremental_skips_history_when_disabled(trees, monkeypatch, capsys, dec
         assert not local.exists() and not output.err
 
 
-def test_first_incremental_records_install_consent_and_imports(trees, capsys):
+@pytest.mark.parametrize("language_saved_first", [False, True])
+def test_first_incremental_records_install_consent_and_imports(trees, capsys, monkeypatch, language_saved_first):
     source, root, local = trees
+    if language_saved_first:
+        monkeypatch.delenv("MNEME_LANG")
+        assert resolve_language() == "en"
+        assert json.loads((local / "setup.json").read_text()) == {"skip": [], "lang": "en"}
     transcript = source.parent / ".claude/projects/project/history.jsonl"
     _write(transcript, [_claude("first history record")])
     assert main(["import", "--all", "--incremental"]) == 0
     assert json.loads(capsys.readouterr().out)["claude-code"]["accepted"] == 1
     config = json.loads((local / "setup.json").read_text())
     assert config["via"] == "install" and config["skip"] == [] and not config["declined"]
+    assert config["lang"] == "en"
     assert datetime.fromisoformat(config["consented_at"]) <= datetime.now(UTC)
     assert [record["content"] for record in _records(root)] == ["first history record"]
 

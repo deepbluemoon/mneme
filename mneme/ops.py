@@ -109,6 +109,7 @@ def replay(root: Path, out: Path, check=_no_check) -> dict:
     result = {"records": 0, "summaries": 0, "db_n": None, "conflicts": conflicts, "superseded": [],
               "quarantined": 0}
     batches, _ = outputs.read_batches(root, out, result, check_writer=check)
+    aliases = {}
     start, number = inits[0], 0
     while start is not None:
         check()
@@ -137,6 +138,13 @@ def replay(root: Path, out: Path, check=_no_check) -> dict:
                 else:
                     conflicts.append({"event": event["id"], "reason": "enrichment_target_missing"})
             with db:
+                store.set_aliases(db, aliases)
+                for event in sorted(by_kind[("project_alias", number)], key=store.correction_order):
+                    try:
+                        store.apply_alias(db, event)
+                    except ValueError:
+                        conflicts.append({"event": event["id"], "reason": "alias_conflict"})
+                aliases = store.project_aliases(db)
                 for event in sorted(by_kind[("reclassify", number)], key=store.correction_order):
                     if event["target_id"] in omitted:
                         continue
@@ -184,6 +192,8 @@ def _dump(path: Path) -> tuple:
                 db.execute(f"SELECT {ROW}, {metadata_columns} FROM records ORDER BY id").fetchall(),
                 db.execute("SELECT target_id, reason FROM exclusions ORDER BY target_id").fetchall()
                 if store.has_exclusions(db) else [],
+                store.project_aliases(db),
+                store.summary_alias_sources(db),
                 db.execute("SELECT * FROM outputs ORDER BY session_id, root, path").fetchall(),
                 db.execute("SELECT * FROM dispatches ORDER BY session_id, content_sha256, created_at").fetchall())
 

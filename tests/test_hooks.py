@@ -31,6 +31,7 @@ def paths(tmp_path, monkeypatch):
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
     monkeypatch.setenv("MNEME_HOME", str(home))
     monkeypatch.setenv("MNEME_LOCAL", str(local))
+    monkeypatch.setenv("MNEME_LANG", "ko")
     monkeypatch.delenv("MNEME_CAPTURE", raising=False)
     monkeypatch.delenv("MNEME_IMPORT_HISTORY", raising=False)
     monkeypatch.setenv("MNEME_LIVE_INGEST", "off")
@@ -232,7 +233,7 @@ def test_opt_out_is_silent_and_session_start_shows_notice_once(paths, monkeypatc
         assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
     assert all(not path.exists() for path in paths)
     monkeypatch.delenv("MNEME_CAPTURE")
-    for notice in (HISTORY_NOTICE, ""):
+    for notice in (HISTORY_NOTICE["ko"], ""):
         result = run_hook(channel, "session-start", {"session_id": "test"})
         assert (result.returncode, result.stdout, result.stderr) == (
             0, notice + "전체 Core: mneme context --profile cloud\n", "",
@@ -275,7 +276,7 @@ def test_history_notice_survives_legacy_core_error(paths, channel):
     assert json.loads((local / "setup.json").read_text())["history_notice"] is True
 
     published.write_bytes(original)
-    for notice in (HISTORY_NOTICE, ""):
+    for notice in (HISTORY_NOTICE["ko"], ""):
         result = run_hook(channel, "session-start", {"session_id": "test"})
         assert (result.returncode, result.stdout, result.stderr) == (
             0, notice + "전체 Core: mneme context --profile cloud\n", "",

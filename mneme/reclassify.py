@@ -4,6 +4,7 @@ import json
 import sqlite3
 import sys
 from collections import defaultdict
+from contextlib import contextmanager
 
 from . import ingest, lock, ops, provenance, query, store
 from .capture import ORCHESTRATOR_MARKER
@@ -87,8 +88,8 @@ def _plan(root, top, undo, corrections, check=ops._no_check, *, forget=None, und
     return changes, skipped, compacted
 
 
-def _apply(root, local, top, undo, *, forget=None, undo_reason=None):
-    action = "include" if undo else "exclude"
+@contextmanager
+def correction_writer(root, local, top):
     if (root / "inbox").is_symlink():
         raise ValueError("Inbox root may not be a symlink")
     state = local / "ingest-state.json"
@@ -100,6 +101,12 @@ def _apply(root, local, top, undo, *, forget=None, undo_reason=None):
             if store.active_number(root) != top:
                 raise ValueError("Active DB changed during reclassification")
 
+        yield lease, check
+
+
+def _apply(root, local, top, undo, *, forget=None, undo_reason=None):
+    action = "include" if undo else "exclude"
+    with correction_writer(root, local, top) as (lease, check):
         # Reuse a correction if its append succeeded before an interrupted publish.
         corrections = _latest_corrections(root)
         changes, skipped, compacted = _plan(root, top, undo, corrections, check,

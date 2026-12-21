@@ -14,28 +14,23 @@ from .envelope import utc_now
 from .home import local_dir
 from .importer import warn_unrecognized
 from .ingest import ingest_pending
+from .language import SUMMARY_HEADINGS, ensure_language, read_settings, resolve_language
 from .lock import local_lock_busy, wait_local_lock, write_json
 from .mcp_install import register
 
-HISTORY_NOTICE = ("mneme가 과거 기록을 자동으로 가져옵니다. "
-                  "끄려면 MNEME_IMPORT_HISTORY=off 또는 mneme setup을 사용하세요.\n")
+HISTORY_NOTICE = {
+    "en": ("mneme imports past history automatically. "
+           "To turn it off, use MNEME_IMPORT_HISTORY=off or mneme setup.\n"),
+    "ko": ("mneme가 과거 기록을 자동으로 가져옵니다. "
+           "끄려면 MNEME_IMPORT_HISTORY=off 또는 mneme setup을 사용하세요.\n"),
+}
 
 
-def _settings(path):
-    try:
-        config = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return {"skip": []}
-    names = config.get("skip") if isinstance(config, dict) else None
-    if not isinstance(names, list) or any(not isinstance(name, str) for name in names):
-        raise ValueError("Invalid setup settings")
-    return config
-
-
-def _save_decision(path, consent, skips, *, interactive):
+def _save_decision(path, consent, skips, *, interactive, lang):
     path.parent.mkdir(parents=True, exist_ok=True)
     with wait_local_lock(path.with_suffix(".lock"), timeout=5):
-        current = _settings(path)
+        current = read_settings(path)
+        ensure_language(current, explicit=lang)
         if consent:
             current.update(consented_at=utc_now(), declined=False,
                            skip=sorted(set(current["skip"]).union(skips)))
@@ -51,16 +46,16 @@ def _save_decision(path, consent, skips, *, interactive):
 def _history_config(*, timeout=5):
     path = local_dir() / "setup.json"
     with wait_local_lock(path.with_suffix(".lock"), timeout=timeout):
-        config = _settings(path)
+        config = read_settings(path)
         disabled = os.environ.get("MNEME_IMPORT_HISTORY") == "off"
-        changed = not path.exists() or (disabled and config.get("declined") is not True)
+        changed = "declined" not in config or (disabled and config.get("declined") is not True)
         if changed:
             config.update(consented_at=None if disabled else utc_now(), declined=disabled, via="install")
             if disabled:
                 config.pop("history_notice", None)
             else:
                 config["history_notice"] = True
-        if changed:
+        if ensure_language(config) or changed:
             write_json(path, config)
         return config
 
@@ -72,7 +67,7 @@ def session_history_notice() -> str:
         config = _history_config(timeout=0.5)
     except (OSError, ValueError, RecursionError):
         return ""
-    return HISTORY_NOTICE if config.get("history_notice") is True else ""
+    return HISTORY_NOTICE[resolve_language()] if config.get("history_notice") is True else ""
 
 
 def write_session_context(text: str, *, notice: str) -> None:
@@ -81,7 +76,7 @@ def write_session_context(text: str, *, notice: str) -> None:
         with ExitStack() as stack:
             try:
                 stack.enter_context(wait_local_lock(path.with_suffix(".lock"), timeout=0.5))
-                config = _settings(path)
+                config = read_settings(path)
             except (OSError, ValueError, RecursionError):
                 config = {}
             # Another session or an explicit setup decision may have cleared the notice.
@@ -121,7 +116,7 @@ def incremental_main(*, dry_run=False):
                         raise
                     print("{}")
                     return 0
-            config = _settings(local_dir() / "setup.json") if dry_run else _history_config()
+            config = read_settings(local_dir() / "setup.json") if dry_run else _history_config()
             if (config.get("declined") is not False or not config.get("consented_at")
                     or os.environ.get("MNEME_IMPORT_HISTORY") == "off"):
                 print("mneme import: 과거 기록 가져오기 꺼짐", file=sys.stderr)
@@ -161,6 +156,7 @@ def setup_main(argv):
     parser.add_argument("--yes", action="store_true", help="과거 기록 가져오기와 발견된 도구의 MCP 등록에 동의")
     parser.add_argument("--skip", action="append", default=[], choices=[adapter.name for adapter in ADAPTERS])
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--lang", choices=SUMMARY_HEADINGS, help="language for Core and generated summaries")
     args = parser.parse_args(argv)
 
     path = local_dir() / "setup.json"
@@ -169,7 +165,7 @@ def setup_main(argv):
     stream = sys.stderr if args.json else sys.stdout
     status = 0
     try:
-        skipped = set(_settings(path)["skip"]).union(args.skip)
+        skipped = set(read_settings(path)["skip"]).union(args.skip)
         detected = [(adapter, adapter.detect()) for adapter in ADAPTERS]
         for adapter, detection in detected:
             group = "unavailable"
@@ -193,7 +189,7 @@ def setup_main(argv):
         if history_disabled:
             consent = False
         result["consented"] = consent
-        skipped = _save_decision(path, consent, args.skip, interactive=interactive or history_disabled)
+        skipped = _save_decision(path, consent, args.skip, interactive=interactive or history_disabled, lang=args.lang)
         result["mcp"] = register(yes=args.yes, stream=stream, skipped=skipped.union(args.skip),
                                  interactive=interactive)
         status = int(any(item["status"] in ("failed", "conflict") for item in result["mcp"].values()))

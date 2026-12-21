@@ -11,6 +11,7 @@ import pytest
 from mneme import compact, ingest, lock, ops, store
 from mneme.cli import main
 from mneme.ingest import ingest_once
+from mneme.language import SUMMARY_HEADINGS
 
 FAKE = r'''
 import json, os, sys
@@ -23,8 +24,12 @@ with open(os.environ["FAKE_LOG"], "a", encoding="utf-8") as log:
 if os.environ.get("FAKE_MODE") == "fail":
     sys.exit(1)
 if tag.endswith("style"):
-    assert "작업 방식 지침" in prompt and '"work_style"' in prompt
-    work_style = "변경 후 테스트를 실행한다."
+    assert '"work_style"' in prompt
+    if "working preferences" in prompt:
+        work_style = "Run tests after changes."
+    else:
+        assert "작업 방식 지침" in prompt
+        work_style = "변경 후 테스트를 실행한다."
     if os.environ.get("FAKE_EMPTY_WORK_STYLE"):
         assert f"work_style: {work_style}" in prompt.split("</previous>", 1)[0]
         work_style = ""
@@ -32,6 +37,8 @@ if tag.endswith("style"):
 elif tag.endswith("final"):
     print(json.dumps({"summary": os.environ.get("FAKE_SUMMARY") or "변경 후 테스트로 검증함."}, ensure_ascii=False))
 elif tag.endswith("condense"):
+    for source in json.loads(os.environ.get("FAKE_ALIAS_SOURCES", "[]")):
+        assert source in prompt.split("<previous>\n", 1)[1].split("\n</previous>", 1)[0]
     print(os.environ.get("FAKE_CONDENSED") or "### 줄인 구간\n짧게 줄임.")
 else:
     print("부분 요약: " + "가" * int(os.environ.get("FAKE_PARTIAL", "10")))
@@ -46,6 +53,7 @@ def storage(tmp_path, monkeypatch):
     log = tmp_path / "calls.jsonl"
     monkeypatch.setenv("MNEME_HOME", str(root))
     monkeypatch.setenv("MNEME_LOCAL", str(local))
+    monkeypatch.setenv("MNEME_LANG", "ko")
     monkeypatch.setenv("MNEME_SUMMARIZER", f"{sys.executable} {script}")
     monkeypatch.setenv("FAKE_LOG", str(log))
     monkeypatch.setenv("MNEME_COMPACT_THRESHOLD", "100")
@@ -140,7 +148,7 @@ def test_auto_compacts_settled_records_and_keeps_originals(storage, capsys):
     rows = _rows(local)
     summaries = [r for r in rows if r[1] == "summary"]
     assert len(summaries) == 1 and summaries[0][0] == out["summary_id"]
-    assert summaries[0][5:7] == ("변경 후 테스트를 실행한다.", compact.PROMPT_VERSION)
+    assert summaries[0][5:7] == ("변경 후 테스트를 실행한다.", "compact-v8-ko")
     originals = [r for r in rows if r[1] == "record"]
     assert {r[0]: r[4] for r in originals} == before  # 원본 보존
     compacted = [r for r in originals if r[2] == 1]
@@ -236,7 +244,7 @@ def test_output_paths_use_chunk_budget_and_keep_highest_edits():
                        "'2026-01-01', '2026-01-01', ?, NULL)",
                        [("a" + path, 1), ("z" + path, 20), ("m" + path, 10)])
         compact._attach_outputs(db, [row])
-    chunks = compact._pieces([row], 110)
+    chunks = compact._pieces([row], 110, "ko")
     assert len(chunks) > 1 and all(compact.tokens(chunk) <= 110 for chunk in chunks)
     assert "z" + path in chunks[0] and "경로 2개 생략" in chunks[0]
     assert all("a" + path not in chunk and "m" + path not in chunk for chunk in chunks)
@@ -248,12 +256,12 @@ def test_output_paths_use_chunk_budget_and_keep_highest_edits():
 @pytest.mark.parametrize("has_table", [False, True])
 def test_no_outputs_leave_chunk_input_unchanged(has_table):
     row = {"created_at": "2026-01-01", "actor": "user", "session_id": "test", "content": "가짜 기록"}
-    before = compact._pieces([row], 100)
+    before = compact._pieces([row], 100, "ko")
     with closing(sqlite3.connect(":memory:")) as db:
         if has_table:
             db.executescript(store.SCHEMA.read_text(encoding="utf-8"))
         compact._attach_outputs(db, [row])
-    assert compact._pieces([row], 100) == before
+    assert compact._pieces([row], 100, "ko") == before
 
 
 def test_summarizer_failure_leaves_originals_unchanged(storage, capsys, monkeypatch):
@@ -375,7 +383,27 @@ def test_second_compact_supersedes_previous_summary(storage, capsys, monkeypatch
     capsys.readouterr()
     assert _rows(rebuilt) == _rows(local)
     summaries = {r[0]: r for r in _rows(rebuilt) if r[1] == "summary"}
-    assert summaries[second["summary_id"]][5:] == ("변경 후 테스트를 실행한다.", compact.PROMPT_VERSION, first["summary_id"])
+    assert summaries[second["summary_id"]][5:] == ("변경 후 테스트를 실행한다.", "compact-v8-ko", first["summary_id"])
+
+
+def test_switching_language_appends_an_english_section_to_korean_history(storage, capsys, monkeypatch):
+    root, local, _ = storage
+    korean = "\n".join(SUMMARY_HEADINGS["ko"]) + "\n테스트 실행"
+    english = "\n".join(SUMMARY_HEADINGS["en"]) + "\nRun tests"
+    monkeypatch.setenv("FAKE_SUMMARY", korean)
+    _publish(root, 6)
+    assert _run(capsys, "--auto")[0] == 0
+    prior, = [row for row in _rows(local) if row[1] == "summary"]
+    assert prior[6] == "compact-v8-ko" and prior[4].endswith(korean)
+
+    _publish_more(root)
+    monkeypatch.setenv("MNEME_LANG", "en")
+    monkeypatch.setenv("FAKE_SUMMARY", english)
+    code, second = _run(capsys, "--force")
+    assert code == 0
+    updated, = [row for row in _rows(local) if row[0] == second["summary_id"]]
+    assert updated[4].startswith(prior[4] + "\n\n### ") and updated[4].endswith(english)
+    assert updated[5:] == ("Run tests after changes.", "compact-v8-en", prior[0])
 
 
 def test_unapplied_compact_event_is_replayed_not_regenerated(storage, capsys, monkeypatch):
@@ -552,6 +580,30 @@ def test_final_parse_finds_summary_object_among_text():
     assert compact.tokens(compact._partial("가" * 5000)) <= compact.PARTIAL_LIMIT
 
 
+@pytest.mark.parametrize("model_heading", [
+    "### 2026-01-02~2026-01-02",
+    "### 2026-01-02",
+    "### 기간: 2026-01-02 ~ 2026-01-02",
+    "### Period: 2026-01-02 to 2026-01-02",
+])
+def test_appended_summary_keeps_one_current_period_heading(storage, model_heading):
+    period = "2026-01-02~2026-01-02"
+    heading = f"### {period}"
+    body = "#### Metadata\nSynthetic work"
+    parse = compact._final_parse(1000, compact.tokens(body), period=period)
+    section = parse(json.dumps({"summary": f"{model_heading} \r\n\r\n{body}"}))
+    previous = "### 2026-01-01~2026-01-01\nEarlier work"
+    assert compact._append(compact.Config.from_env(), previous, period, section) == f"{previous}\n\n{heading}\n{body}"
+    with pytest.raises(compact.Held, match="summary_empty"):
+        parse(json.dumps({"summary": model_heading}))
+
+
+def test_final_parse_keeps_dated_body_heading():
+    body = "#### 2026-01-02\nSynthetic work"
+    parse = compact._final_parse(1000, period="2026-01-02~2026-01-03")
+    assert parse(json.dumps({"summary": body})) == body
+
+
 def _add(root, name, index, created_at, size=200):
     path = root / "inbox" / "test-device" / name
     with path.open("a", encoding="utf-8") as file:
@@ -664,7 +716,7 @@ def test_long_record_repeats_actor_within_budget(actor):
     content = "😀가abcdef" * 512
     row = {"created_at": "2026-01-01T00:00:00Z", "actor": actor, "content": content}
     prefix = f'- [{row["created_at"]} actor={actor}] '
-    chunks = compact._pieces([row], 512)
+    chunks = compact._pieces([row], 512, "ko")
     assert len(chunks) > 1 and all(compact.tokens(chunk) <= 512 for chunk in chunks)
     parts = "".join(chunks).splitlines()
     assert all(part.startswith(prefix) for part in parts)
@@ -693,8 +745,8 @@ def _batch(start, day, projects=("alpha", "beta", None), size=200):
             for i, project in enumerate(projects) for j in range(3)]
 
 
-def _summaries(local):
-    with closing(sqlite3.connect(local / "agent0.db")) as db:
+def _summaries(local, number=0):
+    with closing(sqlite3.connect(local / f"agent{number}.db")) as db:
         return db.execute("SELECT id, project, compact_no, content, work_style, supersedes FROM records "
                           "WHERE kind='summary' ORDER BY compact_no, project").fetchall()
 
@@ -972,15 +1024,31 @@ def test_old_unique_index_is_migrated(storage):
 def test_summary_prompts_ask_for_four_knowledge_headings():
     # 2026-12-19 사용자 지침: 네 머리, 근거 없는 항목은 "없음", 요구사항은 user·unknown 줄에서만.
     for prompt in (compact.MAP_PROMPT, compact.MERGE_PROMPT, compact.FINAL_PROMPT, compact.CONDENSE_PROMPT):
-        assert all(heading in prompt for heading in compact.HEADINGS)
+        assert all(heading in prompt for heading in SUMMARY_HEADINGS["ko"])
     for prompt in (compact.MAP_PROMPT, compact.MERGE_PROMPT, compact.FINAL_PROMPT):
-        positions = [prompt.index(heading) for heading in compact.HEADINGS]
+        positions = [prompt.index(heading) for heading in SUMMARY_HEADINGS["ko"]]
         assert positions == sorted(positions) and '"없음"' in prompt and "actor=user·unknown 줄에서만" in prompt
         assert "최종 해결책이나 확정된 결론이 있는 사안만" in prompt
+        assert '내용이 없는 절의 본문은 "없음" 한 단어만' in prompt
+        assert "메타데이터의 작업 흐름 설명에만 쓰고 재사용 아티팩트에 넣지 마라" in prompt
         assert '"원인 기록 없음"이나 "미기재" 같은 문구를 쓰지 않는다' in prompt
-        assert "에이전트 모델·effort 선택, 도구 버전" in prompt
+        assert "모델·effort·사용량 기준 같은 에이전트 운영 설정" in prompt
         assert "사용자 요구사항에서 빼고, 맥락에 꼭 필요할 때만 날짜를 붙여" in prompt
-    assert '{"summary": "<1,000자 이내>"}' in compact.FINAL_PROMPT and compact.PROMPT_VERSION == "compact-v7"
+    assert '{"summary": "<1,000자 이내>"}' in compact.FINAL_PROMPT and compact.PROMPT_VERSION == "compact-v8"
+
+
+def test_english_prompts_use_english_headings_and_output_instructions():
+    prompts = compact.PROMPTS["en"]
+    for stage in ("map", "merge", "final", "condense"):
+        positions = [prompts[stage].index(heading) for heading in SUMMARY_HEADINGS["en"]]
+        assert positions == sorted(positions)
+    for stage in ("map", "merge", "final"):
+        assert 'single word "None" as the body of any empty section' in prompts[stage]
+        assert "workflow in Metadata and exclude them from Reusable artifacts" in prompts[stage]
+        assert "model choice, reasoning effort, and usage thresholds" in prompts[stage]
+    assert all("English" in prompt for prompt in prompts.values())
+    assert '{"summary": "<within 1,000 characters>"}' in prompts["final"]
+    assert '{"work_style": "<within 200 characters>"}' in prompts["style"]
 
 
 def test_small_project_with_own_summary_appends_instead_of_folding(projects, capsys, monkeypatch):
@@ -1244,3 +1312,152 @@ def test_superseded_marker_skips_only_identical_resend(storage, capsys):
     assert ingest_once()["quarantined"] == 1
     main(["rebuild", "--out", str(local / "rebuilt")])
     assert "id_conflict" in {c["reason"] for c in json.loads(capsys.readouterr().out)["conflicts"]}
+
+
+def _alias(capsys, *args):
+    assert main(["project", "alias", *args]) == 0
+    return json.loads(capsys.readouterr().out)
+
+
+def test_alias_preview_filters_keep_and_undo(projects, capsys):
+    from mneme import loader, query
+
+    root, local, _ = projects
+    _project_records(root, _batch(0, 1))
+    preview = _alias(capsys, "alpha", "beta")
+    assert preview["dry_run"] and preview["affected"] == 3
+    assert preview["tokens_after"]["beta"] == sum(preview["tokens_before"][p] for p in ("alpha", "beta"))
+    assert not ops._inbox_lines(root, contains=b'"project_alias"')
+    assert _alias(capsys, "--list")["aliases"] == {}
+    for _ in range(2):
+        _alias(capsys, "alpha", "beta", "--apply")
+    assert len(ops._inbox_lines(root, contains=b'"project_alias"')) == 1
+    for old, new in (("beta", "alpha"), ("beta", "gamma"), ("gamma", "alpha"), ("x", "x")):
+        assert main(["project", "alias", old, new, "--apply"]) == 1
+    hits = query.search("가짜", project="alpha")["items"]
+    assert hits == query.search("가짜", project="beta")["items"] and len(hits) == 6
+    assert len(query.timeline(session_id="s-alpha", project="alpha")["items"]) == 3
+    ref = {key: hits[0][key] for key in ("id", "db_n")}
+    assert query.get_records([ref], project="alpha")["items"][0]["project"] == "beta"
+    assert main(["forget", "--search", "가짜", "--project", "alpha"]) == 0
+    assert {row["id"] for row in json.loads(capsys.readouterr().out)["items"]} == {row["id"] for row in hits}
+    core = loader.load_context(root, local / "cache", None, loader.Budget("cloud", "json", 220, None),
+                               project="alpha")
+    assert "beta" in core["records"][0]["content"]
+    with ops._read(root / "agent0.db") as db:
+        _, plan = compact._plan(db, compact.Config.from_env(), root, local, 0, auto=False, force=False)
+        assert sum(r["project"] == "beta" for r in plan) == 4
+    assert _alias(capsys, "--undo", "alpha")["dry_run"]
+    assert _alias(capsys, "--list")["aliases"] == {"alpha": "beta"}
+    _alias(capsys, "--undo", "alpha", "--apply")
+    assert len(query.search("가짜", project="alpha")["items"]) == 3
+    _alias(capsys, "beta", "(기타)", "--apply")
+    other = query.search("가짜", project="beta")["items"]
+    assert other == query.search("가짜", project="(기타)")["items"]
+    assert len(other) == 6 and all(row["project"] is None for row in other)
+    assert not ops.replay(root, local / "rebuilt")["conflicts"]
+    with ops._read(local / "rebuilt/agent0.db") as db:
+        assert store.project_aliases(db) == {"beta": "(기타)"}
+
+
+@pytest.mark.parametrize("archived", [False, True])
+def test_alias_merges_summary_chains(projects, capsys, monkeypatch, archived):
+    from mneme import query
+
+    root, local, log = projects
+    monkeypatch.setenv("MNEME_MAX_COMPACT", "2" if archived else "20")
+    for day, name in enumerate(("alpha", "beta"), 1):
+        _project_records(root, _batch(day * 100, day, projects=(name,)))
+        monkeypatch.setenv("MNEME_MAX_COMPACT", "20")
+        monkeypatch.setenv("FAKE_SUMMARY", f"테스트 {name} 가짜 요약")
+        assert _run(capsys, "--force")[0] == 0
+    first, second = _summaries(local)
+    for name in ("alpha", "beta"):
+        _alias(capsys, name, "combined", "--apply")
+    hits = query.search("테스트", project="alpha", scope="previous_summary" if archived else "active")
+    hits["items"] = [row for row in hits["items"] if row["kind"] == "summary"]
+    assert {item["id"] for item in hits["items"]} == {first[0], second[0]}
+    assert main(["context", "--format", "json"]) == 0
+    summary, = json.loads(capsys.readouterr().out)["summaries"]
+    assert summary["project"] == "combined" and summary["id"] in {first[0], second[0]}
+    monkeypatch.setenv("FAKE_ALIAS_SOURCES", json.dumps([first[3], second[3]]))
+    monkeypatch.setenv("MNEME_COMPACT_PROJECT_TOKENS", str(compact.tokens(first[3] + "\n\n" + second[3])))
+    _project_records(root, _batch(300, 3, projects=("alpha", "beta")))
+    assert _run(capsys, "--force")[1]["summaries"] == 1
+    number = int(archived)
+    latest = _summaries(local, number)[-1]
+    assert latest[1] == "combined" and latest[3].startswith("### 줄인 구간")
+    assert latest[5] is None
+    assert any(call["tag"].endswith("condense") for call in _calls(log))
+    monkeypatch.delenv("FAKE_ALIAS_SOURCES")
+    monkeypatch.delenv("MNEME_COMPACT_PROJECT_TOKENS")
+    with monkeypatch.context() as patch:
+        def archive_read(*args, **kwargs):
+            pytest.fail("An already merged alias target must not read the archive again")
+
+        patch.setattr(compact, "_archived_previous", archive_read)
+        _project_records(root, _batch(400, 4, projects=("alpha",)))
+        assert _run(capsys, "--force")[1]["summaries"] == 1
+    latest = _summaries(local, number)[-1]
+    assert latest[3].count("### 줄인 구간") == 1 and first[3] not in latest[3] and second[3] not in latest[3]
+    _alias(capsys, "--undo", "alpha", "--apply")
+    _alias(capsys, "--undo", "beta", "--apply")
+    assert main(["context", "--format", "json"]) == 0
+    assert {row["project"]: row["id"] for row in json.loads(capsys.readouterr().out)["summaries"]} == {
+        "alpha": first[0], "beta": second[0], "combined": latest[0],
+    }
+    assert not ops.replay(root, local / "rebuilt")["conflicts"]
+    assert _summaries(local / "rebuilt", number) == _summaries(local, number)
+
+
+@pytest.mark.parametrize("failure", ["apply_alias", "publish"])
+def test_alias_retry_after_append(projects, capsys, monkeypatch, failure):
+    root, _, _ = projects
+    _project_records(root, _batch(0, 1))
+
+    def fail(*args, **kwargs):
+        raise OSError("interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, failure, fail)
+        assert main(["project", "alias", "alpha", "beta", "--apply"]) == 1
+    _alias(capsys, "--apply", "alpha", "beta")
+    assert _alias(capsys, "--list")["aliases"] == {"alpha": "beta"}
+    assert len(ops._inbox_lines(root, contains=b'"project_alias"')) == 1
+
+
+def test_rollover_replays_alias_after_interrupted_append(projects, capsys, monkeypatch):
+    root, local, _ = projects
+    monkeypatch.setenv("MNEME_MAX_COMPACT", "1")
+    _project_records(root, _batch(100, 1))
+
+    def fail(*args, **kwargs):
+        raise OSError("interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "apply_alias", fail)
+        assert main(["project", "alias", "alpha", "beta", "--apply"]) == 1
+    assert _run(capsys, "--force")[1]["rollover"] == 1
+    assert _alias(capsys, "--list")["aliases"] == {"alpha": "beta"}
+    rebuilt = local / "rebuilt"
+    assert not ops.replay(root, rebuilt)["conflicts"]
+    assert ops._compare(rebuilt, root, 1) == []
+    with closing(sqlite3.connect(rebuilt / "agent1.db")) as db, db:
+        store.set_aliases(db, {})
+    assert ops._compare(rebuilt, root, 1) == [1]
+
+
+def test_alias_target_with_existing_summary_stays_out_of_other(projects, capsys, monkeypatch):
+    root, local, _ = projects
+    _project_records(root, _batch(100, 1, projects=("alpha",)))
+    assert _run(capsys, "--force")[0] == 0
+    _alias(capsys, "alpha", "combined", "--apply")
+    _alias(capsys, "beta", "(기타)", "--apply")
+    _project_records(root, _batch(200, 2, projects=("alpha", "beta", None, "tiny")))
+    monkeypatch.setenv("MNEME_COMPACT_MIN_PROJECT_TOKENS", "2000")
+    assert _run(capsys, "--force")[1]["summaries"] == 2
+    with ops._read(local / "agent0.db") as db:
+        assert dict(db.execute("""
+            SELECT r.project, s.project FROM records r JOIN records s ON r.summary_id=s.id
+            WHERE s.compact_no=2
+        """)) == {"alpha": "combined", "beta": "(기타)", None: "(기타)", "tiny": "(기타)"}

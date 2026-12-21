@@ -25,6 +25,7 @@ def storage(tmp_path, monkeypatch):
     root, local = tmp_path / "sync", tmp_path / "local"
     monkeypatch.setenv("MNEME_HOME", str(root))
     monkeypatch.setenv("MNEME_LOCAL", str(local))
+    monkeypatch.setenv("MNEME_LANG", "ko")
     return root, local
 
 
@@ -465,7 +466,7 @@ def test_full_core_profiles_budget_and_trims_newest_original_tail(storage, capsy
     assert 3000 < _tokens(cloud) == cloud_core["used_tokens"] <= 6_000
     assert local_core["records"][0]["content"].startswith("… [잘림]")
     assert local_core["records"][0]["content"].endswith("마지막")
-    assert cloud_core["records"][0]["content"].startswith(loader.CLIPPED)
+    assert cloud_core["records"][0]["content"].startswith(loader.CORE_TEXT["ko"]["clipped"])
     assert cloud_core["records"][0]["content"].endswith("마지막")
     expanded = json.loads(_context(capsys, "--format", "json", "--budget-tokens", "16000"))
     assert [r["content"] for r in expanded["records"]] == ["이전 기록에 검증할 합성 문장을 추가한다.", body]
@@ -561,6 +562,74 @@ def _two_generations(root, local):
         ("prior2", "직전 두 번째", {"version": 1}),
         ("prior3", "직전 세 번째", {"version": 1}),
     ])
+
+
+@pytest.mark.parametrize(("lang", "intro", "headings", "project", "actor", "hint"), [
+    ("en", "This block contains persistent context about the user.",
+     ("Working preferences", "Summaries", "Recent work records"), "(Other)", "user", "Full Core"),
+    ("ko", "이 블록은 사용자의 지속 맥락이다.",
+     ("작업 방식 지침", "요약", "최근 작업 기록"), "(기타)", "사용자", "전체 Core"),
+])
+def test_core_localizes_display_in_full_and_short_formats(
+    storage, capsys, monkeypatch, lang, intro, headings, project, actor, hint,
+):
+    root, local = storage
+    root.mkdir()
+    monkeypatch.setenv("MNEME_LANG", lang)
+    _publish_summaries(root, local, 0, [
+        ("summary", "Stored summary.", {"project": store.OTHER_PROJECT, "work_style": "Stored preferences."}),
+    ], raw_count=1, raw_content="Stored original prompt.")
+
+    for output in ("md", "hook-claude", "hook-codex"):
+        options = ("--format", output)
+        for extra in ((), ("--no-core-hint",)):
+            block = _context(capsys, *options, *extra)
+            assert intro in block and all(f"## {heading}\n" in block for heading in headings)
+            assert f"[agent0 #1 {project}, 2026-01-01] Stored summary." in block
+            assert f"cli {actor}] Stored original prompt." in block
+            assert (f"{hint}: mneme context --profile cloud\n" in block) == (output != "md" and not extra)
+
+    core = json.loads(_context(capsys, "--format", "json"))
+    assert core["summaries"][0]["project"] == store.OTHER_PROJECT
+    assert core["records"][0]["actor"] == "user"
+
+
+@pytest.mark.parametrize("first", ["mcp", "hook"])
+def test_existing_korean_context_sets_language_across_processes(storage, monkeypatch, first):
+    root, local = storage
+    for key in ("MNEME_LANG", "LC_ALL", "LC_MESSAGES", "LANG", "MNEME_CAPTURE", "MNEME_IMPORT_HISTORY"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("PYTHONCOERCECLOCALE", "0")
+    root.mkdir()
+    body, metadata = ("가짜 프로젝트 요약입니다.", {}) if first == "mcp" else (
+        "2026-01-01", {"work_style": "바뀐 설정은 가짜 데이터로 검증한다."},
+    )
+    _publish_summaries(root, local, 0, [("summary", body, metadata)])
+
+    def mcp_context():
+        replies, stderr = _mcp(_rpc("tools/call", 1, name="context", arguments={}))
+        assert not stderr
+        assert replies[1]["result"]["structuredContent"]["summaries"][0]["content"] == body
+
+    def hook_context():
+        child = subprocess.run([sys.executable, "-m", "mneme.cli", "hook", "codex", "session-start"],
+                               input=b'{"session_id":"test"}', capture_output=True, timeout=10, check=True)
+        output = child.stdout.decode()
+        assert "## 요약\n" in output
+        assert "전체 Core: mneme context" in output
+
+    (mcp_context if first == "mcp" else hook_context)()
+    path = local / "setup.json"
+    assert json.loads(path.read_text())["lang"] == "ko"
+
+    monkeypatch.setenv("LANG", "en_US.UTF-8")
+    mcp_context()
+    hook_context()
+    assert json.loads(path.read_text())["via"] == "install"
+    child = subprocess.run([sys.executable, "-c", "from mneme.compact import Config; print(Config.from_env().lang)"],
+                           capture_output=True, timeout=10, check=True)
+    assert child.stdout.strip() == b"ko"
+    assert json.loads(path.read_text())["lang"] == "ko"
 
 
 def test_backfill_when_active_db_has_no_summary_even_with_many_records(storage, capsys):
@@ -676,11 +745,12 @@ def test_json_distinguishes_budget_exhaustion_from_no_candidates(storage, capsys
 def test_clipping_never_divides_zwj_emoji(tail):
     joined = "👩🏽‍💻"
     value = "abcdefghij" + joined + "abcdefghij"
-    fits = lambda text: len(text) <= len(loader.CLIPPED) + 1 + 12
+    marker = loader.CORE_TEXT["ko"]["clipped"]
+    fits = lambda text: len(text) <= len(marker) + 1 + 12
 
-    clipped = loader._clip(value, fits, tail=tail)
+    clipped = loader._clip(value, fits, "ko", tail=tail)
 
-    expected = f"{loader.CLIPPED} abcdefghij" if tail else f"abcdefghij {loader.CLIPPED}"
+    expected = f"{marker} abcdefghij" if tail else f"abcdefghij {marker}"
     assert clipped == expected
 
 
@@ -726,7 +796,13 @@ def test_core_prefers_current_project_and_deduplicates_latest_body(storage, caps
     assert same not in result and other not in result
 
 
-def test_core_prioritizes_whole_current_summary_and_falls_back_to_metadata(storage, capsys):
+@pytest.mark.parametrize(("metadata_heading", "problem_heading"), [
+    ("#### Metadata", "#### Problem → solution"),
+    ("#### 메타데이터", "#### 문제-해결"),
+])
+def test_core_prioritizes_whole_current_summary_and_falls_back_to_metadata(
+    storage, capsys, metadata_heading, problem_heading,
+):
     root, local = storage
     _publish_records(root,
                      {"content": "Synthetic current project request in session A.", "session_id": "A",
@@ -734,11 +810,11 @@ def test_core_prioritizes_whole_current_summary_and_falls_back_to_metadata(stora
                      {"content": "Synthetic newer request in the other project.",
                       "meta_json": {"version": 1, "project": "beta"}})
     own = "#### 메타데이터\n현재 프로젝트 정보\n#### 문제-해결\n" + "가" * 80
-    metadata = "#### 메타데이터\n다른 프로젝트 정보"
+    metadata = f"{metadata_heading}\n다른 프로젝트 정보"
     _publish_summaries(root, local, 0, [
         ("alpha", own, {"version": 1, "project": "alpha"}),
         ("gamma", "#### 메타데이터\n" + "라" * 1000, {"version": 1, "project": "gamma"}),
-        ("beta", metadata + "\n#### 문제-해결\n" + "나" * 1000, {"version": 1, "project": "beta"}),
+        ("beta", metadata + f"\n{problem_heading}\n" + "나" * 1000, {"version": 1, "project": "beta"}),
     ])
     assert loader.context_main(["--format", "json", "--budget-tokens", "350"], project="alpha") == 0
     core = json.loads(capsys.readouterr().out)
@@ -760,7 +836,7 @@ def test_hook_cuts_oversized_current_summary_to_its_tail(storage, capsys, monkey
     monkeypatch.setattr(sys, "stdin", io.StringIO('{"session_id":"new","cwd":"/gone/alpha"}'))
     assert hooks.hook_main(["codex", "session-start"]) == 0
     result = capsys.readouterr().out
-    assert "alpha" in result and loader.CLIPPED in result and "최신 구간" in result
+    assert "alpha" in result and loader.CORE_TEXT["ko"]["clipped"] in result and "최신 구간" in result
     assert "오래된 시작" not in result and _tokens(result) <= 2500
 
 
@@ -828,45 +904,42 @@ def test_no_backfill_when_active_summaries_are_all_superseded(storage, capsys):
     assert context["summaries"] == [] and context["work_style"] is None and len(context["records"]) == 2
 
 
-def _summary_cost(ident, number, index, content):
-    row = {"id": ident, "created_at": f"2026-01-01T00:{number:02d}:{index:02d}.000Z", "content": content,
-           "token_count": loader._tokens(content), "compact_no": index, "db_n": number}
-    return loader._tokens(json.dumps(row, ensure_ascii=False, separators=(",", ":")))
-
-
-def _sized(ident, number, index, cost):
-    """표시 비용(출처 필드 포함)이 정확히 cost 토큰인 summary 내용."""
-    content = ""
-    while _summary_cost(ident, number, index, content) < cost:
-        content += "가"
-    assert _summary_cost(ident, number, index, content) == cost
-    return content
-
-
-@pytest.mark.parametrize("costs, clipped", [
-    ((400, 350, 200), False),
-    ((400, 350, 300), True),  # 합 1,050 > 1,024: 셋째는 뒤쪽만 남긴다
-])
-def test_backfill_limited_by_remaining_budget_and_1024_cap(storage, capsys, costs, clipped):
+def test_rollover_summary_backfill_uses_core_budget_and_other_project_metadata(storage, capsys):
     root, local = storage
-    _publish_records(root, {"content": EARLY_RECORD})
-    _publish_summaries(root, local, 0, [("zero", "두 세대 전 요약", {"version": 1})])
-    names = ("third", "second", "first")  # compact_no가 클수록 최신: first가 가장 먼저 담긴다
-    _publish_summaries(root, local, 1, [
-        (ident, _sized(ident, 1, index, cost), {"version": 1})
-        for index, (ident, cost) in enumerate(zip(names, reversed(costs)), 1)
+    root.mkdir()
+    own = "Old opening " + "가" * 1400 + " Latest work"
+    metadata = {
+        f"other-{index}": f"#### {heading}\nSynthetic project {index}"
+        for index, heading in enumerate(("Metadata", "메타데이터") * 2)
+    }
+    _publish_summaries(root, local, 0, [
+        ("alpha", own, {"project": "alpha"}),
+        *((ident, body + "\n#### User requirements\nOther project details", {"project": ident})
+          for ident, body in metadata.items()),
     ])
-    _publish_summaries(root, local, 2, [], raw_count=1, raw_content="나" * 2300)
-    # D32 ④: summary(직전 DB 몫 1,024토큰 이내)를 먼저, 남은 예산에 최근 원본.
-    for profile, records in (("cloud", 1), ("local", 0)):
-        context = json.loads(_context(capsys, "--format", "json", "--profile", profile))
-        assert len(context["records"]) == records
-        assert context["backfill"] == "agent1:3"
-        assert [row["id"] for row in context["summaries"]] == ["first", "second", "third"]
-        assert context["summaries"][2]["content"].startswith(loader.CLIPPED) == clipped
-        shown = sum(loader._tokens(json.dumps(row, ensure_ascii=False, separators=(",", ":")))
-                    for row in context["summaries"])
-        assert shown <= 1024
+    _publish_summaries(root, local, 1, [])
+
+    def load(tokens, project="alpha"):
+        assert loader.context_main(["--format", "json", "--budget-tokens", str(tokens)], project=project) == 0
+        return json.loads(capsys.readouterr().out)
+
+    full = load(3000)
+    assert full["backfill"] == "agent0:5"
+    assert [(row["id"], row["content"]) for row in full["summaries"]] == [
+        ("alpha", own), *reversed(tuple(metadata.items())),
+    ]
+    assert full["used_tokens"] <= 3000
+
+    small = load(380)
+    assert small["backfill"] == "agent0:1"
+    clipped = small["summaries"][0]["content"]
+    assert clipped.startswith(loader.CORE_TEXT["ko"]["clipped"]) and clipped.endswith("Latest work")
+    assert "Old opening" not in clipped and small["used_tokens"] <= 380
+
+    global_core = load(3000, project=None)
+    assert global_core["backfill"] == "agent0:5"
+    assert global_core["summaries"][0]["content"].endswith("Other project details")
+    assert global_core["summaries"][-1]["content"] == own
 
 
 def test_rollover_fills_recent_records_from_previous_db(storage, capsys):

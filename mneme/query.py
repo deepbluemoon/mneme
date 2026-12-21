@@ -94,18 +94,39 @@ def _snapshot(filters, refs=(), *, paths=None, with_digest=False):
                     raise QueryError("snapshot_unavailable")
             if current_findings and not findings:
                 payload["warnings"].append("unexpected_snapshot_file")
+            if archived:
+                current, _, alias_stale = loader.open_snapshot(root, cache, active)
+                with closing(current):
+                    aliases = store.project_aliases(current)
+                stale |= alias_stale
+            else:
+                aliases = store.project_aliases(db)
             payload.update(db_n=number, snapshot_at=timestamp, stale=stale)
             if stale:
                 payload["warnings"].append("backfill_snapshot_stale" if archived else "active_snapshot_unavailable")
             columns = {row[1] for row in db.execute("PRAGMA table_info(records)")}
-            projection = ", ".join(name if name in columns else f"NULL AS {name}" for name in COLUMNS)
+            expressions = {name: name if name in columns else "NULL" for name in COLUMNS}
+            if aliases and "project" in columns:
+                def resolved(name, kind):
+                    label = aliases.get(name, name)
+                    return None if kind == "record" and label == store.OTHER_PROJECT else label
+
+                db.create_function("resolved", 2, resolved)
+                expressions["project"] = "resolved(project, kind)"
+            projection = ", ".join(f"{expr} AS {name}" for name, expr in expressions.items())
             clauses = ["kind = 'summary'"] if archived else [store.visible(db)]
             params = []
             for name in TEXT_FIELDS:
                 if name in filters:
-                    column = name if name in columns else "NULL"
+                    column = expressions[name]
+                    value = filters[name]
+                    if name == "project":
+                        value = aliases.get(value, value)
+                        if value == store.OTHER_PROJECT:
+                            column = f"coalesce({column}, ?)"
+                            params.append(store.OTHER_PROJECT)
                     clauses.append(f"{column} = ?")
-                    params.append(filters[name])
+                    params.append(value)
             for name, operator in (("from", ">="), ("to", "<")):
                 if name in filters:
                     clauses.append(f"created_at {operator} ?")

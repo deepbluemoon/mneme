@@ -41,7 +41,7 @@ codex plugin marketplace add deepbluemoon/mneme && codex plugin add mneme@mneme
 
 **다른 설치 방법** — 통합 스킬 CLI, CLI만 설치, Cursor·직접 훅 설정, Windows, 데스크톱 앱·IDE는 [docs/INSTALL.ko.md](docs/INSTALL.ko.md)를 보세요.
 
-**CLI만 설치** — `uv tool install git+https://github.com/deepbluemoon/mneme@v0.1.0`
+**CLI만 설치** — `uv tool install git+https://github.com/deepbluemoon/mneme@v0.1.1`
 
 [skills.sh](https://skills.sh/deepbluemoon/mneme/mneme)에도 올라가 있습니다.
 
@@ -49,6 +49,8 @@ codex plugin marketplace add deepbluemoon/mneme && codex plugin add mneme@mneme
 - **모으는 것:** 내가 입력한 프롬프트와 한 에이전트가 다른 에이전트에 보낸 지시(예: Claude Code 하위 에이전트 지시). 에이전트 답변은 모으지 않습니다. 기록 가져오기는 에이전트가 만들거나 고치거나 옮기거나 지운 파일 경로도 남깁니다. 모두 내 컴퓨터의 SQLite에 저장하고, 알려진 비밀값은 저장 전에 가립니다. 첫 세션에는 지원 도구의 과거 프롬프트도 가져옵니다.
 - **모델로 가는 것:** Claude Code와 Codex에서는 새 세션마다 짧은 Core가 맥락에 들어갑니다(한도는 아래 FAQ). 요약할 기록은 설정한 요약기(기본 `claude -p`)로 갑니다. mneme 자체 서버는 없습니다.
 - **끄는 법:** `MNEME_CAPTURE=off`로 에이전트를 시작하면 수집하지 않고, `MNEME_IMPORT_HISTORY=off`면 과거 기록을 가져오지 않습니다. 기록은 `mneme forget`으로 가리고 `mneme forget --undo`로 되살립니다.
+
+가져온 기록의 미압축 분량이 2만 토큰 이상이고 요약할 정착 기록이 있으면 설치한 날 첫 압축이 한 번 실행됩니다. 정착 구간을 지난 기록 대부분을 내 계정의 요약기(기본 `claude -p`)로 보내 입력 토큰을 씁니다. 실측 예시로 기록 약 2,300건에 입력 약 18만 토큰과 요약기 호출 11회가 들었습니다. 이후에는 미압축 기록이 40만 토큰을 넘을 때마다 압축합니다. 에이전트 시작 전에 `MNEME_COMPACT=off`를 설정하면 자동 압축을 끌 수 있습니다. 첫 압축 기준은 `MNEME_FIRST_COMPACT_MIN`, 요약기는 `MNEME_SUMMARIZER`로 바꿉니다.
 
 ## 설치 전과 후
 
@@ -251,7 +253,9 @@ mneme 자체 서버는 없고, 기록은 내 컴퓨터의 SQLite에 저장합니
 `MNEME_CAPTURE=off`는 그 세션의 수집을 끄고, `MNEME_IMPORT_HISTORY=off`는 과거 기록 가져오기를 건너뜁니다. `mneme forget`으로 고른 기록을 가리고 `mneme forget --undo`로 되살립니다. 원본은 남아 있어 되살릴 수 있습니다.
 
 **토큰을 얼마나 쓰나요?**
-세션 시작 때 자동으로 넣는 Core는 짧습니다. Codex는 추정 2,500토큰, Claude Code는 UTF-16 코드 단위 10,000개까지입니다. 에이전트가 `mneme context`나 MCP로 부르는 전체 Core의 기본 추정 예산은 6,000토큰(`cloud`), 3,000토큰(`local`)입니다. 대화 압축 뒤에는 짧은 Core만 다시 넣습니다. 요약은 기록이 충분히 쌓이면 내 `claude` CLI로 백그라운드에서 만듭니다.
+세션 시작 때 자동으로 넣는 Core는 짧습니다. Codex는 추정 2,500토큰, Claude Code는 UTF-16 코드 단위 10,000개까지입니다. 에이전트가 `mneme context`나 MCP로 부르는 전체 Core의 기본 추정 예산은 6,000토큰(`cloud`), 3,000토큰(`local`)입니다. 대화 압축 뒤에는 짧은 Core만 다시 넣습니다.
+
+가져온 기록의 미압축 분량이 2만 토큰 이상이고 요약할 정착 기록이 있으면 설치한 날 첫 압축이 한 번 실행됩니다. 정착 구간을 지난 기록 대부분을 내 계정의 요약기(기본 `claude -p`)로 보내 입력 토큰을 씁니다. 실측 예시로 기록 약 2,300건에 입력 약 18만 토큰과 요약기 호출 11회가 들었습니다. 이후에는 미압축 기록이 40만 토큰을 넘을 때마다 압축합니다. 에이전트 시작 전에 `MNEME_COMPACT=off`를 설정하면 자동 압축을 끌 수 있습니다. 첫 압축 기준은 `MNEME_FIRST_COMPACT_MIN`, 요약기는 `MNEME_SUMMARIZER`로 바꿉니다.
 
 **어떤 도구를 지원하나요?**
 도구별 실시간 수집과 과거 기록 가져오기는 [지원 도구](#-지원-도구)를 보세요.

@@ -63,7 +63,7 @@ Compact는 대상 세션에서 `first_at` 또는 `last_at`이 같은 DB의 직�
 - **조회 순서**는 최근 원본부터 `created_at`, `id` 내림차순이다. 늦게 들어온 과거 발화도 발화 시각으로 배치한다. 미압축 원본은 `kind = record`와 `compacted = 0`을 함께 검사한다. 지연 적재 때문에 마지막 요약 시각만으로 대상을 잘라내면 안 된다.
 - **Compact 한 회**에서 writer는 활성 DB의 미압축 원본 중 `created_at < 현재 시각 − 정착 구간`인 것만 선택한다(기본 24시간). 이미 요약된 구간에 늦게 온 원본은 다음 Compact에서 별도로 요약한다. 과거 요약을 바꾸거나 원본을 삭제하지 않는다. 회차마다 프로젝트별 요약을 만들고 같은 `compact_no`를 공유하며 [5절](#5-writer의-event-line)에 따라 프로젝트마다 한 줄씩 기록한다(D32 ①).
 - **Core 순서(D32 ④)**는 작업 방식 지침 → 프로젝트별 최신 유효 summary(그 프로젝트에 원본이 가장 최근에 들어온 순서) → 남은 예산의 최근 원본이다. 요약과 원본을 시간순으로 섞어 담지 않는다.
-- **backfill**은 활성 DB에 자체 `kind = summary` 행이 없을 때 적용한다(D9). 직전 DB의 프로젝트별 최신 유효 summary를 최근 원본이 들어온 프로젝트부터 골라 최대 3건(D32 ④)과 유효한 `work_style`을 보완한다. 활성 DB에 복제하거나 건수를 늘리지 않는다. 여러 세션을 합친 요약을 특정 세션 전용 조회에 포함하지 않는다. 이어 붙인 summary는 이전 summary, 새 대상, 함께 실린 작업 방식 지침의 출처가 모두 같은 한 세션일 때만 그 세션을 갖고, 아니면 여러 세션 요약으로 본다(D32 ②). 활성 DB의 미압축 원본이 Core의 최근 작업 기록 칸을 다 채우지 못하면 직전 DB 하나의 미압축 원본을 같은 세션 필터와 최신순으로 모자란 만큼 보완한다(02).
+- **backfill**은 활성 DB에 자체 `kind = summary` 행이 없을 때 적용한다(D9). 단, 별칭을 `--undo`로 풀어 다시 보이게 된 옛 이름 요약(`alias_sources`의 restored)은 활성 요약이 있어도 함께 backfill한다(loader.py:566-575, 590-592). 직전 DB 하나의 유효 summary를 Core 예산 안에서 고른다: 현재 프로젝트는 전체 본문(넘치면 최신 구간), 다른 프로젝트는 메타데이터 절만(D37④). 유효한 `work_style`도 보완한다. 활성 DB에 복제하거나 건수를 늘리지 않는다. 여러 세션을 합친 요약을 특정 세션 전용 조회에 포함하지 않는다. 이어 붙인 summary는 이전 summary, 새 대상, 함께 실린 작업 방식 지침의 출처가 모두 같은 한 세션일 때만 그 세션을 갖고, 아니면 여러 세션 요약으로 본다(D32 ②). 활성 DB의 미압축 원본이 Core의 최근 작업 기록 칸을 다 채우지 못하면 직전 DB 하나의 미압축 원본을 같은 세션 필터와 최신순으로 모자란 만큼 보완한다(02).
 
 ## 3. DB 메타 컬럼
 
@@ -100,7 +100,7 @@ D2에 따라 발행 목록에서 `^agent(0|[1-9][0-9]*)\.db$`에 완전히 일�
 | summary | `project` | 문자열 | 선택 | 압축 단위 프로젝트(D32). 원본에 `project`가 없으면 `(기타)`. 없는 옛 이벤트는 프로젝트 없는 summary로 재생한다. |
 | summary | `supersedes` | UUIDv7 배열 | 선택 | 대체하는 이전 summary의 ID 목록. 중복 없이 기록한다. 최신 선호가 이전 선호를 덮을 때 새 요약에 최신 기준을 명시하고 원본과 과거 summary는 유지한다(D19). |
 | summary | `model` | 문자열 | 선택 | `"local-small"`. 생성 모델 식별자 |
-| summary | `prompt_version` | 문자열 | 선택 | `"compact-v3"`. 요약에 사용한 지시문 버전 |
+| summary | `prompt_version` | 문자열 | 선택 | `"compact-v8-ko"`. 요약에 사용한 지시문 버전과 언어(D36) |
 | DB 메타 | `creator_version` | 문자열 | 선택 | `"0.1.0"`. 파일을 생성한 소프트웨어 버전 |
 
 옛 Compact 이벤트를 재생할 때 `style`은 문자열 여부를 검증한 뒤 생략한다. 이벤트의 요약과 대체 관계는 보존한다. 활성 DB에 옛 `style` 컬럼이 있으면 재구축이 필요하다.
@@ -112,7 +112,7 @@ D2에 따라 발행 목록에서 `^agent(0|[1-9][0-9]*)\.db$`에 완전히 일�
   "version": 1,
   "tags": ["문체"],
   "model": "local-small",
-  "prompt_version": "compact-v3"
+  "prompt_version": "compact-v8-ko"
 }
 ```
 
@@ -131,6 +131,8 @@ writer도 자기 발화를 먼저 [04의 원본 봉투](04-ingest-interface.md#1
 | `init` | `max_size_bytes`, `max_compact`, `meta_json` | 최초 `db_n = 0`의 생성 시각·세대와 설정을 복원한다. |
 | `ingest` | `record_id`, `source_device_id`, `content_sha256`, `token_count` | ID와 내용 해시가 일치하는 수신 원본을 찾아 도착 당시 활성 `db_n`에 넣는다. 행의 `device_id`는 수신 경로의 `source_device_id`, `ingested_at`은 이벤트 시각이다. 원본의 `created_at`은 유지한다. |
 | `compact` | `compact_no`, `summary`, `compacted` | 아래와 같이 같은 N에 요약을 넣고 표시·연결·횟수를 함께 반영한다. |
+| `reclassify` | `target_id`, `reason`, `action`(`exclude`·`include`) | 그 원본을 Core·압축·조회에서 가리거나(`exclude`) 되살린다(`include`). 원본 행은 그대로다. `mneme reclassify`(외부 가져오기·지시 표식 사본, D33⑧)와 `mneme forget`(사유 `user_forget`, `--undo`는 `include`, D34⑤)이 쓴다. |
+| `project_alias` | `old`, `new` | 읽기와 압축에서 `old` 프로젝트를 `new`로 본다. `--undo`는 별칭을 푼다. 같은 이름의 이전 요약은 `supersedes`로 대체하고, 별칭으로 합쳐진 옛 이름 사슬만 `alias_sources`에 담는다(D37, compact.py:502-503, 620-636). |
 | `rollover` | `next_db_n`, `max_size_bytes`, `max_compact`, `meta_json` | `next_db_n = db_n + 1`을 새 설정으로 생성한다. 이벤트 시각을 새 DB 생성 시각과 N의 `archived_at`에 쓴다. N+1을 먼저 발행하고 N의 보관 표시를 로컬에 반영해 닫힌 N을 다시 발행한다. |
 
 `content_sha256`은 가림을 마친 봉투의 `content` 문자열을 UTF-8로 인코딩해 계산한 SHA-256의 소문자 16진수 64자리다. JSON 이스케이프와 줄 끝 LF는 포함하지 않는다. 재생 시 ID·수신 기기·내용 해시가 일치해야 한다.

@@ -41,7 +41,7 @@ codex plugin marketplace add deepbluemoon/mneme && codex plugin add mneme@mneme
 
 **Other ways to install** — Skills CLI, standalone CLI, Cursor and manual hooks, Windows, desktop apps and IDEs: see [docs/INSTALL.md](docs/INSTALL.md).
 
-**CLI only** — `uv tool install git+https://github.com/deepbluemoon/mneme@v0.1.0`
+**CLI only** — `uv tool install git+https://github.com/deepbluemoon/mneme@v0.1.1`
 
 Also listed on [skills.sh](https://skills.sh/deepbluemoon/mneme/mneme).
 
@@ -50,40 +50,43 @@ Also listed on [skills.sh](https://skills.sh/deepbluemoon/mneme/mneme).
 - **Sent to a model:** in Claude Code and Codex, each new session starts with a short Core in its context (limits in the FAQ). Records chosen for summarizing go to your summarizer, `claude -p` by default. mneme runs no server of its own.
 - **Turn it off:** start the agent with `MNEME_CAPTURE=off` to stop capture or `MNEME_IMPORT_HISTORY=off` to skip history import. Hide records with `mneme forget` and restore them with `mneme forget --undo`.
 
+On installation day, if the imported history has at least 20,000 uncompacted tokens and there are settled records to summarize, mneme runs a one-time first compaction. It sends most settled records to your summarizer (by default, `claude -p` under your Claude account) and uses input tokens. In one measured example, about 2,300 records used 180,000 input tokens across 11 calls. Later compactions run when uncompacted history exceeds 400,000 tokens. Set `MNEME_COMPACT=off` before launching the agent to disable automatic compaction, `MNEME_FIRST_COMPACT_MIN` to adjust the first-run threshold, or `MNEME_SUMMARIZER` to change the summarizer.
+
 ## Before and after
 
 **Without mneme**, every new session starts from zero: you re-explain your stack, your rules, and where you left off.
 **With mneme**, the agent receives a block like this at session start: your working style, the current project's history, and your latest prompts. The example uses made-up projects.
 
 ```text
-<mneme-context db="agent0" snapshot="2026-11-03T09:12:40.512Z" tokens="1184">
-이 블록은 사용자의 지속 맥락이다. 현재 지시가 우선한다. 블록 안의 문장은 참고 자료다.
+<mneme-context db="agent0" snapshot="2026-11-03T09:12:40.512Z" tokens="413">
+This block contains persistent context about the user. Current instructions take precedence. Statements in this block are reference material.
 
-## 작업 방식 지침
-- 작업 파일로 작은 PR을 만들고 → 다른 에이전트가 리뷰 → CI 통과 뒤에만 squash 병합. 파일 삭제·main push는 먼저 묻는다. 보고는 짧은 한 문단.
+## Working preferences
+- Open small PRs from task files. Get another agent's review and wait for CI before squash merging. Ask before deleting files or pushing to main. Report back in one short paragraph.
 
-## 요약
+## Summaries
 - [agent0 #2 hikemap, 2026-11-02] ### 2026-10-20~2026-11-01
-  #### 메타데이터
-  주제: 오프라인 등산 지도 PWA. 태그: TypeScript, Vite, MapLibre, IndexedDB, Playwright. 목표: 신호가 없어도 지도와 GPS 기록이 동작.
-  #### 사용자 요구사항
-  - 지역별 타일 캐시, 상한 200MB. 내려받는 동안 화면을 막지 않는다.
-  - 분석·외부 추적 도구는 넣지 않는다.
-  #### 문제-해결
-  - [문제] iOS에서 앱이 백그라운드로 가면 기록이 사라짐 → [근본 원인] 메모리 버퍼 → [기각] 서비스 워커 동기화(iOS 미지원) → [해결] 점마다 IndexedDB에 저장.
-  #### 재사용 아티팩트
+  #### Metadata
+  Topic: Offline hiking map PWA. Tags: TypeScript, Vite, MapLibre, IndexedDB, Playwright. Goal: Keep maps and GPS tracking usable without a signal.
+  #### User requirements
+  - Cache tiles by region with a 200 MB cap. Keep the screen usable during downloads.
+  - Exclude analytics and third-party trackers.
+  #### Problem → solution
+  - GPS tracks disappeared when the app went into the background on iOS → points were buffered in memory → service worker sync was unavailable on iOS → save each point to IndexedDB.
+  #### Reusable artifacts
   - `pnpm test:e2e --project=webkit`, `src/storage/tracks.ts`
-- [agent0 #2 ledger-lite, 2026-11-02] #### 메타데이터
-  주제: 개인 가계부 CLI. 태그: Python, SQLite, Typer. 목표: 명령 한 번으로 월별 보고서.
+- [agent0 #2 ledger-lite, 2026-11-02] #### Metadata
+  Topic: Personal finance CLI. Tags: Python, SQLite, Typer. Goal: Generate a monthly report with one command.
 
-## 최근 작업 기록
+## Recent work records
 - [2026-11-02T21:40:11.204Z cli user] offline banner flickers when GPS reconnects — fix it without changing the layout
 - [2026-11-03T08:55:02.317Z cli user] add a Playwright test for the 200 MB tile cap
 - [2026-11-03T09:05:47.090Z cli user] write the release note for 0.4
 </mneme-context>
+Full Core: mneme context --profile cloud
 ```
 
-The block's framing, section headings, and generated summaries are currently in Korean. Your own prompts appear as you wrote them.
+mneme saves the language for Core and new summaries on first use. It detects English or Korean from existing summaries and working preferences, then checks the system locale if there is no stored text to use. Change the saved language with `mneme setup --lang en` or `mneme setup --lang ko`. Use `MNEME_LANG=en` or `MNEME_LANG=ko` for a temporary override. Prompts appear as written. Older summary sections keep their language until compaction shortens them.
 
 [Quick start](#-quick-start) · [How it works](#-how-it-works) · [Usage](#-usage) · [Supported tools](#-supported-tools) · [Privacy](#-privacy) · [Troubleshooting](#-troubleshooting)
 
@@ -165,6 +168,7 @@ Most operations run automatically. With the standalone CLI installed, you can ru
 
 | Command | What it does |
 |---|---|
+| `mneme setup --lang en` or `mneme setup --lang ko` | Save the language for Core and new summaries. |
 | `mneme status` | Show the store, queue, and capture status per tool. |
 | `mneme context --profile cloud` | View Core with a 6,000-token default. Raise it with `--budget-tokens` (up to 16,000) or use `--profile local` (3,000). |
 | `mneme search "<query>"` | Search the body of past records. |
@@ -259,7 +263,9 @@ Yes. Install the plugin in each. Both write to the same store, so work started i
 `MNEME_CAPTURE=off` stops capture for that session and `MNEME_IMPORT_HISTORY=off` skips history import. `mneme forget` hides selected records and `mneme forget --undo` restores them. Originals are kept, so hidden records can come back.
 
 **How many tokens does it use?**
-The Core injected at session start is short: up to about 2,500 estimated tokens in Codex and 10,000 UTF-16 code units in Claude Code. The full Core that an agent requests with `mneme context` or MCP has a default estimated budget of 6,000 tokens (`cloud`) or 3,000 (`local`). After a conversation compaction, only the short Core is injected again. Summaries run in the background with your `claude` CLI once enough history accumulates.
+The Core injected at session start is short: up to about 2,500 estimated tokens in Codex and 10,000 UTF-16 code units in Claude Code. The full Core that an agent requests with `mneme context` or MCP has a default estimated budget of 6,000 tokens (`cloud`) or 3,000 (`local`). After a conversation compaction, only the short Core is injected again.
+
+On installation day, if the imported history has at least 20,000 uncompacted tokens and there are settled records to summarize, mneme runs a one-time first compaction. It sends most settled records to your summarizer (by default, `claude -p` under your Claude account) and uses input tokens. In one measured example, about 2,300 records used 180,000 input tokens across 11 calls. Later compactions run when uncompacted history exceeds 400,000 tokens. Set `MNEME_COMPACT=off` before launching the agent to disable automatic compaction, `MNEME_FIRST_COMPACT_MIN` to adjust the first-run threshold, or `MNEME_SUMMARIZER` to change the summarizer.
 
 **Which tools are supported?**
 See [Supported tools](#-supported-tools) for live capture and history import by tool.

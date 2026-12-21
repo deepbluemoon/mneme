@@ -145,8 +145,16 @@ def maybe_rollover(db, root: Path, local: Path, number: int, lease: lock.Lease, 
     event = own_event(root, lease.device_id, number) if resuming else _event(root, local, db, number, lease, check)
     if event is None:
         return None
+    from .aliases import _replay
+
+    # An alias append can outlive a failed commit or publication.
+    with db:
+        _replay(db, root, number, check)
+        check()
     nxt = number + 1
     with store.open_work_db(nxt, root=root, local=local, init=event) as new:
+        with new:
+            store.set_aliases(new, store.project_aliases(db))
         with _next_lock(root, nxt, lease) as check_next:
             def check_both():
                 check()

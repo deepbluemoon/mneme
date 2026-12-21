@@ -212,6 +212,10 @@ def _decode(line: Line) -> None:
                             or (item["event"] == "ingest" and not _integer(item.get("token_count")))
                             or (item["event"] == "enrich" and not _matches(UUID7, item.get("target_id")))):
                         raise ValueError("Invalid capture event")
+                case "project_alias":
+                    if "new" not in item:
+                        raise ValueError("Missing project alias target")
+                    store.change_alias({}, item.get("old"), item["new"])
                 case "reclassify":
                     if (not _matches(UUID7, item.get("target_id")) or item.get("action") not in ("exclude", "include")
                             or item.get("reason") not in store.EXCLUSION_REASONS):

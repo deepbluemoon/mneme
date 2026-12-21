@@ -174,6 +174,53 @@ def correction_order(event):
     return event["created_at"], event["id"]
 
 
+def project_aliases(db):
+    if not db.execute("PRAGMA table_info(project_aliases)").fetchone():
+        return {}
+    return dict(db.execute("SELECT old, new FROM project_aliases"))
+
+
+def set_aliases(db, aliases):
+    if not aliases and not project_aliases(db):
+        return
+    db.execute("CREATE TABLE IF NOT EXISTS project_aliases (old TEXT PRIMARY KEY, new TEXT NOT NULL) WITHOUT ROWID")
+    db.execute("DELETE FROM project_aliases")
+    db.executemany("INSERT INTO project_aliases VALUES (?, ?)", sorted(aliases.items()))
+
+
+def change_alias(aliases, old, new):
+    names = (old,) if new is None else (old, new)
+    if old == OTHER_PROJECT or any(not isinstance(name, str) or not name.strip()
+                                   or not name.isprintable() or len(name.encode()) > 1024 for name in names):
+        raise ValueError("Invalid project name")
+    if new is None:
+        aliases.pop(old, None)
+    elif new in aliases or old == new or old in aliases.values():
+        raise ValueError("Project alias chains and cycles are not allowed")
+    else:
+        aliases[old] = new
+
+
+def apply_alias(db, event):
+    prior = db.execute("SELECT event_json FROM applied_events WHERE id=?", (event["id"],)).fetchone()
+    if prior:
+        if json.loads(prior[0]) != event:
+            raise ValueError("Conflicting alias event ID")
+        return
+    aliases = project_aliases(db)
+    change_alias(aliases, event["old"], event["new"])
+    set_aliases(db, aliases)
+    _remember(db, event)
+
+
+def summary_alias_sources(db):
+    return {ident: json.loads(sources) for ident, sources in db.execute("""
+        SELECT json_extract(event_json, '$.summary.id'),
+               json_extract(event_json, '$.summary.meta_json.alias_sources')
+        FROM applied_events WHERE json_type(event_json, '$.summary.meta_json.alias_sources') = 'object'
+    """)}
+
+
 def apply_correction(db, event):
     db.execute("""CREATE TABLE IF NOT EXISTS exclusions (
         target_id TEXT PRIMARY KEY REFERENCES records(id),
@@ -238,7 +285,7 @@ def record_metadata(record: dict) -> tuple:
 
 def summary_metadata(meta: dict) -> tuple:
     """Return values in SUMMARY_METADATA order from a Compact event."""
-    if (meta.keys() - (set(SUMMARY_METADATA) | {"version", "style"})
+    if (meta.keys() - (set(SUMMARY_METADATA) | {"version", "style", "alias_sources"})
             or type(meta.get("version")) is not int or meta["version"] != 1):
         raise ValueError("Unknown or unsupported summary metadata")
     # 이전 이벤트를 재생할 때 말투 지침은 검증만 하고 작업 방식으로 옮기지 않는다.
@@ -248,6 +295,13 @@ def summary_metadata(meta: dict) -> tuple:
             or not all(isinstance(ident, str) and UUID7.fullmatch(ident) for ident in replaced)
             or len(replaced) != len(set(replaced))):
         raise ValueError("Invalid supersedes metadata")
+    sources = meta.get("alias_sources", {})
+    if not isinstance(sources, dict):
+        raise ValueError("Invalid alias sources")
+    for name, ident in sources.items():
+        change_alias({}, name, None)
+        if ident is not None and (not isinstance(ident, str) or not UUID7.fullmatch(ident) or ident in replaced):
+            raise ValueError("Invalid alias source ID")
     work_style, model, prompt_version, intent, project = _text_fields(
         meta, ("work_style", "model", "prompt_version", "intent", "project"))
     # project가 없는 옛 이벤트(D32 전, 전체 한 건)는 NULL로 재생한다.
