@@ -41,7 +41,7 @@ codex plugin marketplace add deepbluemoon/mneme && codex plugin add mneme@mneme
 
 **Other ways to install** — Skills CLI, standalone CLI, Cursor and manual hooks, Windows, desktop apps and IDEs: see [docs/INSTALL.md](docs/INSTALL.md).
 
-**CLI only** — `uv tool install git+https://github.com/deepbluemoon/mneme@v0.1.1`
+**CLI only** — `uv tool install git+https://github.com/deepbluemoon/mneme@v0.1.2`
 
 Also listed on [skills.sh](https://skills.sh/deepbluemoon/mneme/mneme).
 
@@ -50,7 +50,7 @@ Also listed on [skills.sh](https://skills.sh/deepbluemoon/mneme/mneme).
 - **Sent to a model:** in Claude Code and Codex, each new session starts with a short Core in its context (limits in the FAQ). Records chosen for summarizing go to your summarizer, `claude -p` by default. mneme runs no server of its own.
 - **Turn it off:** start the agent with `MNEME_CAPTURE=off` to stop capture or `MNEME_IMPORT_HISTORY=off` to skip history import. Hide records with `mneme forget` and restore them with `mneme forget --undo`.
 
-On installation day, if the imported history has at least 20,000 uncompacted tokens and there are settled records to summarize, mneme runs a one-time first compaction. It sends most settled records to your summarizer (by default, `claude -p` under your Claude account) and uses input tokens. In one measured example, about 2,300 records used 180,000 input tokens across 11 calls. Later compactions run when uncompacted history exceeds 400,000 tokens. Set `MNEME_COMPACT=off` before launching the agent to disable automatic compaction, `MNEME_FIRST_COMPACT_MIN` to adjust the first-run threshold, or `MNEME_SUMMARIZER` to change the summarizer.
+At the first session after installation, if the store has no summary yet, the imported history has at least 20,000 uncompacted tokens, and there are settled records to summarize, mneme runs a one-time first compaction. It sends most settled records to your summarizer (by default, `claude -p` under your Claude account) and uses input tokens. In one measured example, about 2,300 records used 180,000 input tokens across 11 calls. Later compactions run when uncompacted history exceeds 400,000 tokens. Set `MNEME_COMPACT=off` before launching the agent to disable automatic compaction, `MNEME_FIRST_COMPACT_MIN` to adjust the first-run threshold, or `MNEME_SUMMARIZER` to change the summarizer.
 
 ## Before and after
 
@@ -176,6 +176,7 @@ Most operations run automatically. With the standalone CLI installed, you can ru
 | `mneme get <reference JSON> ...` | Read records by reference from search or timeline results. |
 | `mneme forget <id> ...` | Hide records by ID. Use `mneme forget --undo <id> ...` to restore them. |
 | `mneme forget --search "<query>" [--project <name>]` | Preview matching records in the active snapshot. Add `--apply` to show and hide the current matches. Add `--expect N` with `--apply` to proceed only when exactly N records match. If the preview is truncated, narrow the query or use explicit IDs. |
+| `mneme project alias OLD NEW` | Preview merging project `OLD` into `NEW`. Add `--apply` to record the alias, `--list` to show aliases, or `--undo OLD` to remove one. |
 | `mneme record --actor orchestrator --content "..."` | Record instructions sent through a route without a hook, such as another terminal or a task file. |
 | `mneme compact --dry-run` | Preview eligible records and the number of chunks. |
 | `mneme verify` or `mneme doctor` | Check the store. |
@@ -236,6 +237,7 @@ Incremental imports run in the background when Claude Code or Codex starts a ses
 | `MNEME_COMPACT` | — | Set to `off` to disable automatic compaction. |
 | `MNEME_COMPACT_KEEP` | `40000` | Total retention budget in tokens. Projects with the oldest latest records lose retention first. Unsettled records stay ineligible for compaction. |
 | `MNEME_COMPACT_KEEP_PER_PROJECT` | `8000` | Recent tokens kept uncompacted per project. The first automatic compaction caps this at half of each project's uncompacted tokens. |
+| `MNEME_COMPACT_MIN_PROJECT_TOKENS` | `2000` | Projects with fewer tokens to compact than this are summarized together under `(Other)` (`(기타)` in Korean) instead of under their own name. |
 | `MNEME_IMPORT_HISTORY` | — | Set to `off` to skip history import and save that decision. |
 | `MNEME_CAPTURE` | — | Set to `off` to disable capture. |
 | `MNEME_LIVE_INGEST` | — | Set to `off` to defer ingest after capture. |
@@ -265,7 +267,7 @@ Yes. Install the plugin in each. Both write to the same store, so work started i
 **How many tokens does it use?**
 The Core injected at session start is short: up to about 2,500 estimated tokens in Codex and 10,000 UTF-16 code units in Claude Code. The full Core that an agent requests with `mneme context` or MCP has a default estimated budget of 6,000 tokens (`cloud`) or 3,000 (`local`). After a conversation compaction, only the short Core is injected again.
 
-On installation day, if the imported history has at least 20,000 uncompacted tokens and there are settled records to summarize, mneme runs a one-time first compaction. It sends most settled records to your summarizer (by default, `claude -p` under your Claude account) and uses input tokens. In one measured example, about 2,300 records used 180,000 input tokens across 11 calls. Later compactions run when uncompacted history exceeds 400,000 tokens. Set `MNEME_COMPACT=off` before launching the agent to disable automatic compaction, `MNEME_FIRST_COMPACT_MIN` to adjust the first-run threshold, or `MNEME_SUMMARIZER` to change the summarizer.
+The first compaction after installation sends imported history to your summarizer once; see [cost of the first compaction](#install-in-30-seconds).
 
 **Which tools are supported?**
 See [Supported tools](#-supported-tools) for live capture and history import by tool.

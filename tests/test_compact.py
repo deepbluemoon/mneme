@@ -116,12 +116,30 @@ def test_first_auto_compact_at_default_minimum(storage, capsys, monkeypatch, cha
         monkeypatch.setenv(*change)
     code, result = _run(capsys, "--auto", "--dry-run")
     assert code == 0 and result.get("skipped") == skipped
+    if skipped == "below_threshold":
+        assert "more than 400,000" in result["hint"]
+    elif skipped != "disabled":
+        assert "at least 20,000" in result["hint"] and "first-compact retention cap" in result["hint"]
+    preview_targets = result.get("targets")
     code, result = _run(capsys, "--auto")
     assert code == 0 and result.get("skipped") == skipped
     if skipped:
         assert not _calls(log)
     else:
-        assert result["compacted"] == 2 and _calls(log)
+        assert result["compacted"] == preview_targets == 2 and _calls(log)
+
+
+def test_dry_run_explains_first_compact_target_difference(storage, capsys, monkeypatch):
+    root, _, log = storage
+    monkeypatch.setenv("MNEME_COMPACT_KEEP_PER_PROJECT", "1000")
+    monkeypatch.setenv("MNEME_FIRST_COMPACT_MIN", "100")
+    _publish(root, 3)
+    code, manual = _run(capsys, "--dry-run")
+    assert code == 0 and manual["skipped"] == "no_settled_targets"
+    assert "mneme compact --auto --dry-run" in manual["hint"]
+    code, automatic = _run(capsys, "--auto", "--dry-run")
+    assert code == 0 and automatic["targets"] == 2 and not _calls(log)
+    assert "at least 100 raw tokens" in automatic["hint"]
 
 
 @pytest.mark.parametrize("archived", [False, True])
@@ -180,7 +198,7 @@ def test_forgetting_compacted_original_preserves_summary(storage, capsys):
     assert main(["forget", "--search", "테스트로 검증함"]) == 0
     assert not json.loads(capsys.readouterr().out)["items"]
     assert main(["forget", target]) == 0
-    assert "already compacted" in capsys.readouterr().err
+    assert "이미 압축된 기록" in capsys.readouterr().err
     assert _rows(local) == before
     assert not ops.rebuild(None, False)["differs"]
 
@@ -644,7 +662,7 @@ def test_summary_not_shorter_waits_for_settled_targets_to_grow(storage, not_shor
         assert _run(capsys, "--auto") == (0, wait)
     assert len(_calls(log)) == calls
     main(["status"])
-    assert f"Compact  held summary_not_shorter  next target_tokens > {target}" in capsys.readouterr().out
+    assert f"압축  보류 summary_not_shorter  재시도 target_tokens > {target}" in capsys.readouterr().out
     # 정착한 대상이 늘면 바로 다시 시도한다.
     monkeypatch.delenv("FAKE_SUMMARY")
     _add(root, "2026-01-02.jsonl", 0xff, "2026-01-02T00:00:00.000Z")
@@ -796,7 +814,7 @@ def test_auto_global_keep_limit_with_many_small_projects(storage, capsys, monkey
     assert code == 0 and result["targets"] == 46
     assert result["uncompacted_tokens"] - result["target_tokens"] == 40_000
     with closing(sqlite3.connect(local / "agent0.db")) as db:
-        _, targets = compact._plan(db, compact.Config.from_env(), root, local, 0, auto=True, force=False)
+        _, targets, _ = compact._plan(db, compact.Config.from_env(), root, local, 0, auto=True, force=False)
     assert [row["project"] for row in targets] == ["old", *(f"project-{index}" for index in range(1, 46))]
 
 
@@ -1345,7 +1363,7 @@ def test_alias_preview_filters_keep_and_undo(projects, capsys):
                                project="alpha")
     assert "beta" in core["records"][0]["content"]
     with ops._read(root / "agent0.db") as db:
-        _, plan = compact._plan(db, compact.Config.from_env(), root, local, 0, auto=False, force=False)
+        _, plan, _ = compact._plan(db, compact.Config.from_env(), root, local, 0, auto=False, force=False)
         assert sum(r["project"] == "beta" for r in plan) == 4
     assert _alias(capsys, "--undo", "alpha")["dry_run"]
     assert _alias(capsys, "--list")["aliases"] == {"alpha": "beta"}

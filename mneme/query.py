@@ -355,7 +355,7 @@ def _cli(argv, command, run):
         for name in ("before", "after", "limit"):
             parser.add_argument("--" + name, type=int)
     elif command == "search":
-        parser.add_argument("query")
+        parser.add_argument("query", nargs="?")
         parser.add_argument("--limit", type=int)
     else:
         parser.add_argument("ids", type=envelope.json_object, nargs="+", metavar="REF_JSON")
@@ -363,13 +363,17 @@ def _cli(argv, command, run):
         args = vars(parser.parse_args(argv))
         result = run(**{name: value for name, value in args.items() if value is not None})
     except QueryError as error:
-        result = {"error": {"code": error.code, "retryable": error.retryable}}
-        print(envelope.encode(result).decode(), file=sys.stderr)
+        detail = {"code": error.code, "retryable": error.retryable}
+        if command == "search" and not (args["query"] or "").strip():
+            detail["hint"] = "A search query is required. Use mneme search <query>."
+        print(envelope.encode({"error": detail}).decode(), file=sys.stderr)
         return 2 if error.code == "invalid_field" else 1
     except ValueError:
         error = {"code": "invalid_field", "retryable": False}
         if command == "search":
             error["hint"] = "Use mneme search -- <query> for a query that starts with '-'."
+        elif command == "get":
+            error["hint"] = """Use mneme get '{"db_n":0,"id":"<id>"}' with db_n and id from search or timeline."""
         print(envelope.encode({"error": error}).decode(), file=sys.stderr)
         return 2
     except SystemExit as exit_status:

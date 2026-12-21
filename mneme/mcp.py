@@ -229,7 +229,7 @@ class Server:
             self.initialized = True
             return {
                 "protocolVersion": requested if requested in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0],
-                "serverInfo": {"name": "mneme", "version": "0.1.1"},
+                "serverInfo": {"name": "mneme", "version": "0.1.2"},
                 "capabilities": {"tools": {}},
             }
         if method not in ("tools/list", "tools/call"):
@@ -243,8 +243,10 @@ class Server:
         name = params.get("name")
         arguments = params.get("arguments", {})
         if (params.keys() - {"name", "arguments", "_meta"} or not isinstance(name, str)
-                or name not in TOOL_NAMES or not isinstance(arguments, dict)):
+                or not isinstance(arguments, dict)):
             raise RpcError(-32602)
+        if name not in TOOL_NAMES:
+            raise RpcError(-32602, "Unknown tool name. Use tools/list to see available tools.")
         if name == "context":
             return _context(arguments, self.paths)
         if name == "record":
@@ -271,9 +273,10 @@ def _valid_id(value):
     return True
 
 
-def _rpc_error(ident, code):
+def _rpc_error(ident, code, message=None):
     _log(code)
-    return encode({"jsonrpc": "2.0", "id": ident, "error": {"code": code, "message": RPC_MESSAGES[code]}})
+    return encode({"jsonrpc": "2.0", "id": ident,
+                   "error": {"code": code, "message": message or RPC_MESSAGES[code]}})
 
 
 def _reply(server, line):
@@ -295,7 +298,7 @@ def _reply(server, line):
         result = server.request(message["method"], message.get("params", {}))
         return encode({"jsonrpc": "2.0", "id": ident, "result": result})
     except RpcError as error:
-        return _rpc_error(ident, error.args[0])
+        return _rpc_error(ident, *error.args)
     except Exception:
         return _rpc_error(ident, -32603)
 

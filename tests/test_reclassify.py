@@ -59,7 +59,7 @@ def test_copies(trees, capsys, tmp_path):
     for folder in (root, local, rebuilt):
         with closing(sqlite3.connect(folder / "agent0.db")) as db:
             assert db.execute("SELECT count(*) FROM records").fetchone() == (7,)
-            _, rows = compact._plan(db, compact.Config.from_env(), folder, local, 0, auto=False, force=True)
+            _, rows, _ = compact._plan(db, compact.Config.from_env(), folder, local, 0, auto=False, force=True)
             assert {r["id"] for r in rows} == {original, sender, user, unique}
         cache = tmp_path / "cache"
         core = loader.load_context(folder, cache, None, loader.Budget("cloud", "json", 16000, None))

@@ -15,7 +15,7 @@ npx skills add deepbluemoon/mneme --skill mneme
 **CLI만 설치**
 
 ```sh
-uv tool install git+https://github.com/deepbluemoon/mneme@v0.1.1
+uv tool install git+https://github.com/deepbluemoon/mneme@v0.1.2
 ```
 
 스킬만 설치하면 첫 턴에 PATH와 `uv tool dir --bin`에서 CLI를 찾습니다. CLI가 없거나 현재 채널이 `capture: none`이면 설치나 `mneme setup --yes` 실행 전에 한 번 동의를 묻습니다. setup은 발견한 도구에 로컬 MCP를 등록하고 지원하는 과거 기록을 가져옵니다. 훅은 추가하지 않습니다. 거절하면 `setup.json`에 저장합니다. 이미 결정이 있거나 `MNEME_CAPTURE=off`이면 질문과 설정을 건너뜁니다. 과거 기록만 끄려면 `MNEME_IMPORT_HISTORY=off`를 설정하세요.

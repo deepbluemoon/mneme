@@ -1,20 +1,20 @@
 """Read the local capture, writer, and snapshot status."""
 import argparse
 import json
-import os
 import shlex
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
 from .home import home, local_dir
+from .language import resolve_language
 from .lock import Lease
-from .signals import codex_home
+from .signals import claude_home, codex_home
 from .store import LegacySchemaError, active_number, check_snapshot_schema
 
 
 def claude_settings_path() -> Path:
-    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude").expanduser() / "settings.json"
+    return claude_home() / "settings.json"
 
 
 def mneme_plugin_enabled(settings) -> bool:
@@ -145,17 +145,26 @@ def status_main(argv) -> int:
     if args.json:
         print(json.dumps(status))
     else:
-        print(f"Device {status['device_id'] or '-'}  Writer {status['writer'] or '-'}"
-              f"  Epoch {status['epoch'] if status['epoch'] is not None else '-'}")
+        ko = resolve_language() == "ko"
+        device, writer, epoch = ("기기", "쓰기 담당", "에포크") if ko else ("Device", "Writer", "Epoch")
+        print(f"{device} {status['device_id'] or '-'}  {writer} {status['writer'] or '-'}"
+              f"  {epoch} {status['epoch'] if status['epoch'] is not None else '-'}")
         snapshot = "-" if status["active_db"] is None else f"agent{status['active_db']}.db"
-        print(f"Snapshot {snapshot}  Updated {status['snapshot_at'] or '-'}")
-        print(f"Queued {status['queue']}  Quarantined {status['quarantined']}")
+        snapshot_label, updated = ("스냅샷", "갱신") if ko else ("Snapshot", "Updated")
+        queued, quarantined = ("대기", "격리") if ko else ("Queued", "Quarantined")
+        print(f"{snapshot_label} {snapshot}  {updated} {status['snapshot_at'] or '-'}")
+        print(f"{queued} {status['queue']}  {quarantined} {status['quarantined']}")
         compact = status["compact"]
         if compact:
+            compact_label = "압축" if ko else "Compact"
             if compact.get("held"):  # 보류 사유와 다음 시도 조건을 한 줄로
-                print(f"Compact  held {compact['held']}  next {compact.get('next_try') or '-'}"
-                      f"  at {compact.get('at') or '-'}")
+                held, next_try, at = ("보류", "재시도", "기록 시각") if ko else ("held", "next", "at")
+                print(f"{compact_label}  {held} {compact['held']}  {next_try} {compact.get('next_try') or '-'}"
+                      f"  {at} {compact.get('at') or '-'}")
             else:
-                print("Compact  " + json.dumps(compact, ensure_ascii=False))
-        print("Capture  " + "  ".join(f"{name} {value}" for name, value in status["capture"].items()))
+                print(f"{compact_label}  " + json.dumps(compact, ensure_ascii=False))
+        capture = "수집" if ko else "Capture"
+        states = {"active": "활성", "none": "없음", "unknown": "미상"} if ko else {}
+        print(f"{capture}  " + "  ".join(f"{name} {states.get(value, value)}"
+                                        for name, value in status["capture"].items()))
     return 0

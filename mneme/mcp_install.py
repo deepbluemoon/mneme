@@ -14,7 +14,7 @@ from pathlib import Path
 
 from .device import sync_dir
 from .envelope import json_object
-from .signals import codex_home
+from .signals import claude_home, codex_home
 from .status import claude_settings_path, mneme_plugin_enabled
 
 
@@ -37,7 +37,7 @@ def _targets():
     else:
         config = Path(os.getenv("XDG_CONFIG_HOME") or home / ".config")
     claude_config = os.getenv("CLAUDE_CONFIG_DIR")
-    claude_dir = Path(claude_config).expanduser() if claude_config else home / ".claude"
+    claude_dir = claude_home()
     claude = (claude_dir if claude_config else home) / ".claude.json"
     codex = codex_home() / "config.toml"
     cursor = home / ".cursor/mcp.json"

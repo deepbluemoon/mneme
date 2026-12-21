@@ -86,10 +86,12 @@ def ensure_language(settings, *, explicit=None) -> bool:
     return True
 
 
-def resolve_language() -> str:
+def resolve_language(*, explicit=None) -> str:
     override = os.environ.get("MNEME_LANG")
     if override in SUMMARY_HEADINGS:
         return override
+    if explicit is not None:
+        return explicit
     path = home.local_dir() / "setup.json"
     settings = {}
     try:

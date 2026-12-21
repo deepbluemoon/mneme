@@ -27,6 +27,7 @@ def storage(tmp_path, monkeypatch):
     script.write_text(FAKE, encoding="utf-8")
     monkeypatch.setenv("HOME", str(user))
     monkeypatch.delenv("CODEX_HOME", raising=False)
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     monkeypatch.setenv("MNEME_HOME", str(root))
     monkeypatch.setenv("MNEME_LOCAL", str(local))
     monkeypatch.setenv("MNEME_SUMMARIZER", f"{sys.executable} {script}")
@@ -217,9 +218,10 @@ def test_doctor_fails_when_local_inside_home(storage, capsys, monkeypatch, tmp_p
     assert code == 1 and {c["check"]: c["status"] for c in checks}["local_dir"] == "fail"
 
 
-def test_doctor_reads_retention_and_leftovers(storage, capsys):
+def test_doctor_reads_retention_and_leftovers(storage, capsys, monkeypatch):
     root, _ = storage
-    settings = ops.Path.home() / ".claude" / "settings.json"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", "~/custom-claude")
+    settings = ops.Path.home() / "custom-claude" / "settings.json"
     settings.parent.mkdir(parents=True)
     settings.write_text(json.dumps({"cleanupPeriodDays": 365}))
     root.mkdir()

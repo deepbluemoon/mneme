@@ -12,7 +12,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from . import outputs, provenance
-from .signals import codex_db, codex_home, signals, threads
+from .signals import claude_home, codex_db, codex_home, signals, threads
 from .capture import capture_disabled, capture_skipped, record
 from .envelope import json_object, session_id, validate
 from .home import home, local_dir
@@ -503,8 +503,9 @@ def transcript_root(channel):
         return agy_root()
     if channel == "codex":
         return codex_home() / "sessions"
+    if channel == "claude-code":
+        return claude_home() / "projects"
     return Path.home() / {
-        "claude-code": ".claude/projects",
         "vscode-chat": "Library/Application Support/Code/User/workspaceStorage",
         "copilot-cli": ".copilot/session-state",
         "cursor": "Library/Application Support/Cursor/User",

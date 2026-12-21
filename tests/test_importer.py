@@ -131,16 +131,14 @@ def test_setup_scan_only_reads_metadata(trees, monkeypatch, capsys):
     assert scan["consented"] is False
     assert "mneme setup --yes" in output.err
     assert not home.exists()
-    assert json.loads((local / "setup.json").read_text()) == {
-        "skip": [], "declined": True, "consented_at": None, "lang": "en",
-    }
+    assert not (local / "setup.json").exists()
 
 
 def test_setup_persists_first_language_and_accepts_an_explicit_change(trees, monkeypatch, capsys):
     _, _, local = trees
     monkeypatch.delenv("MNEME_LANG")
     monkeypatch.setenv("LC_ALL", "ko_KR.UTF-8")
-    assert main(["setup", "--json"]) == 0
+    assert resolve_language() == "ko"
     path = local / "setup.json"
     assert json.loads(path.read_text())["lang"] == "ko"
 
@@ -148,7 +146,7 @@ def test_setup_persists_first_language_and_accepts_an_explicit_change(trees, mon
     assert main(["setup", "--json"]) == 0
     assert resolve_language() == "ko"
     assert main(["setup", "--json", "--lang", "en"]) == 0
-    assert json.loads(path.read_text())["lang"] == "en"
+    assert json.loads(path.read_text()) == {"skip": [], "lang": "en"}
     assert resolve_language() == "en"
     capsys.readouterr()
 
@@ -401,26 +399,57 @@ def test_cursor_hook_dry_run_and_capture(trees, monkeypatch, capsys):
     )
 
 
-def test_setup_declined(trees, monkeypatch, capsys):
+@pytest.mark.parametrize(("lang", "start", "compaction", "header", "question"), [
+    ("en", "mneme stores prompts, subagent instructions, and file paths", "summarizer's input tokens",
+     "Available for import", "Import past history from supported tools?"),
+    ("ko", "mneme는 프롬프트, 하위 에이전트 지시,", "요약기의 입력 토큰",
+     "가져올 수 있음", "지원 도구의 과거 기록을 가져올까요?"),
+])
+def test_setup_declined(trees, monkeypatch, capsys, lang, start, compaction, header, question):
     source, home, local = trees
     _write(source.parent / ".claude/projects/project/history.jsonl", [_claude("old prompt")])
-    stdin = io.StringIO("\n")
+    monkeypatch.setenv("MNEME_LANG", lang)
+    stdin = io.StringIO("N\n")
     monkeypatch.setattr(stdin, "isatty", lambda: True)
     monkeypatch.setattr(sys, "stdin", stdin)
     assert main(["setup"]) == 0
     output = capsys.readouterr().out
-    assert output.index("가져올 수 있음") < output.index("[y/N]")
+    notice = output.split(header, 1)[0].splitlines()
+    assert len(notice) == 4 and notice[0].startswith(start) and "SQLite" in notice[0]
+    assert "Core" in notice[1] and compaction in notice[2]
+    assert "MNEME_CAPTURE=off" in notice[3] and "MNEME_IMPORT_HISTORY=off" in notice[3]
+    assert output.index(header) < output.index(f"{question} [y/n]")
     assert not home.exists()
     assert json.loads((local / "setup.json").read_text())["declined"]
 
 
+def test_interactive_setup_without_answer_leaves_consent_undecided(trees, monkeypatch, capsys):
+    _, _, local = trees
+    path = local / "setup.json"
+    local.mkdir()
+    original = '{"skip":[],"lang":"en"}'
+    path.write_text(original)
+    stdin = io.StringIO("\n")
+    monkeypatch.setattr(stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys, "stdin", stdin)
+    assert main(["setup"]) == 0
+    assert "mneme setup --yes" in capsys.readouterr().out
+    assert path.read_text() == original
+
+
 @pytest.mark.skipif(os.name == "nt", reason="SessionStart command uses POSIX shell")
-def test_noninteractive_setup_blocks_session_start_import(trees, monkeypatch, capsys):
-    source, home, _ = trees
-    _write(source.parent / ".claude/projects/project/history.jsonl", [_claude("private old prompt")])
+def test_noninteractive_setup_leaves_session_start_import_enabled(trees, monkeypatch, capsys):
+    source, home, local = trees
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", "~/custom-claude")
+    transcript = source.parent / "custom-claude/projects/project/history.jsonl"
+    _write(transcript, [_claude("synthetic old prompt")])
     monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    monkeypatch.setenv("MNEME_COMPACT", "off")
     assert main(["setup", "--json"]) == 0
-    assert not json.loads(capsys.readouterr().out)["consented"]
+    scan = json.loads(capsys.readouterr().out)
+    assert not scan["consented"]
+    assert [(entry["name"], entry["sources"]) for entry in scan["importable"]] == [("claude-code", 1)]
+    assert not (local / "setup.json").exists()
     assert main(["install", "claude-code", "--dry-run"]) == 0
     hooks = json.loads(capsys.readouterr().out)["hooks"]
 
@@ -431,13 +460,9 @@ def test_noninteractive_setup_blocks_session_start_import(trees, monkeypatch, ca
         subprocess.run(["sh", "-c", command + "; wait"], input=json.dumps(payload),
                        text=True, check=True, capture_output=True, timeout=10)
 
-    ingest_once()
-    before = _records(home)
     run("SessionStart", {"session_id": SESSION})
-    assert _records(home) == before
-    monkeypatch.setenv("MNEME_LIVE_INGEST", "off")
-    run("UserPromptSubmit", {"session_id": SESSION, "prompt": "new live prompt", "turn_origin": "human"})
-    assert [entry["content"] for entry in _records(home) if "content" in entry] == ["new live prompt"]
+    assert [entry["content"] for entry in _records(home) if "content" in entry] == ["synthetic old prompt"]
+    assert json.loads((local / "setup.json").read_text())["via"] == "install"
 
 
 @pytest.mark.parametrize("decision", ["declined", "history_off", "capture_off"])

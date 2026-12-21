@@ -48,8 +48,21 @@ def utf8_stdio() -> None:
 def main(argv=None) -> int:
     utf8_stdio()
     argv = sys.argv[1:] if argv is None else argv
+    if len(argv) == 1 and argv[0] in ("--version", "-V"):
+        project = Path(__file__).resolve().parents[1] / "pyproject.toml"
+        if project.is_file():
+            import tomllib
+
+            with project.open("rb") as source:
+                release = tomllib.load(source)["project"]["version"]
+        else:
+            from importlib.metadata import version
+
+            release = version("mneme")
+        print(f"mneme {release}")
+        return 0
     if not argv or argv[0] not in COMMANDS:
-        print("usage: mneme {" + ",".join(COMMANDS) + "} ...", file=sys.stderr)
+        print("usage: mneme [-V | --version | {" + ",".join(COMMANDS) + "} ...]", file=sys.stderr)
         return 2
     mod, fn = COMMANDS[argv[0]].split(":")
     return getattr(importlib.import_module(mod), fn)(argv[1:])

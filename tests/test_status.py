@@ -18,6 +18,7 @@ def paths(tmp_path, monkeypatch):
     monkeypatch.setenv("USERPROFILE", str(user))
     monkeypatch.setenv("MNEME_HOME", str(root))
     monkeypatch.setenv("MNEME_LOCAL", str(local))
+    monkeypatch.delenv("MNEME_LANG", raising=False)
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     return user, root, local
 
@@ -48,8 +49,12 @@ def test_status_after_ingest_reads_snapshot_and_local_state(paths, capsys):
     assert status["snapshot_at"].endswith("Z")
     assert (status["writer"], status["epoch"]) == ("writer-1", 0)
     assert (status["queue"], status["quarantined"]) == (1, 1)
+    (local / "setup.json").write_text('{"lang":"ko","skip":[]}')
     assert main(["status"]) == 0
-    assert "Snapshot agent0.db" in capsys.readouterr().out
+    human = capsys.readouterr().out
+    assert "스냅샷 agent0.db" in human and "대기 1  격리 1" in human
+    assert main(["status", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == status
 
 
 def test_capture_recognizes_installed_hooks_without_writing_settings(paths, capsys):

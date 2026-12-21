@@ -14,6 +14,7 @@ def trees(tmp_path, monkeypatch):
     root, local = tmp_path / "home", tmp_path / "local"
     monkeypatch.setenv("MNEME_HOME", str(root))
     monkeypatch.setenv("MNEME_LOCAL", str(local))
+    monkeypatch.setenv("MNEME_LANG", "en")
     return root, local
 
 
@@ -49,7 +50,7 @@ def test_forget_ids_and_undo(trees, capsys):
         query.get_records([ref], paths=paths)
     with closing(sqlite3.connect(root / "agent0.db")) as db:
         assert db.execute("SELECT content FROM records WHERE id=?", (record["id"],)).fetchone() == (record["content"],)
-        _, planned = compact._plan(db, compact.Config.from_env(), root, local, 0, auto=False, force=True)
+        _, planned, _ = compact._plan(db, compact.Config.from_env(), root, local, 0, auto=False, force=True)
         assert [row["id"] for row in planned] == [other["id"]]
 
     assert main(["reclassify", "--undo", record["id"]]) == 0
@@ -61,8 +62,23 @@ def test_forget_ids_and_undo(trees, capsys):
     assert not ops.rebuild(None, False)["differs"]
 
 
+def test_forget_localizes_argument_and_undo_errors(trees, capsys, monkeypatch):
+    monkeypatch.delenv("MNEME_LANG")
+    _, local = trees
+    local.mkdir()
+    (local / "setup.json").write_text('{"lang":"ko","skip":[]}')
+    assert main(["forget"]) == 2
+    assert "기록 ID, --search QUERY, --undo ID 중 하나를 지정하세요." in capsys.readouterr().err
+    assert main(["forget", "--undo"]) == 2
+    assert "잘못된 인자입니다." in capsys.readouterr().err
+    ident = uuid7()
+    assert main(["forget", "--undo", ident]) == 1
+    assert f"숨기기를 되돌릴 수 없는 ID는 {ident}입니다." in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("has_snapshot", [False, True])
-def test_forget_reports_pending_without_ingesting(trees, capsys, has_snapshot):
+def test_forget_reports_pending_without_ingesting(trees, capsys, has_snapshot, monkeypatch):
+    monkeypatch.setenv("MNEME_LANG", "ko")
     root, _ = trees
     snapshot = root / "agent0.db"
     hidden = []
@@ -86,7 +102,7 @@ def test_forget_reports_pending_without_ingesting(trees, capsys, has_snapshot):
     assert json.loads(capsys.readouterr().out)["hidden"] == [pending]
 
 
-def test_search_preview_project_apply_and_rebuild(trees, capsys, tmp_path):
+def test_search_preview_project_apply_and_rebuild(trees, capsys, tmp_path, monkeypatch):
     root, local = trees
     content = "가짜 검색 후보입니다. " * 10
     record = add(content)
@@ -101,6 +117,12 @@ def test_search_preview_project_apply_and_rebuild(trees, capsys, tmp_path):
         "id": record["id"], "db_n": 0, "created_at": record["created_at"], "content": content[:80],
     }]
     assert "previous DB" in preview["hint"]
+    monkeypatch.delenv("MNEME_LANG")
+    (local / "setup.json").write_text('{"lang":"ko","skip":[]}')
+    assert main(command) == 0
+    localized = json.loads(capsys.readouterr().out)
+    assert localized.keys() == preview.keys()
+    assert "직전 DB" in localized["hint"]
     assert snapshot.read_bytes() == before
     assert not ops._inbox_lines(root, contains=b'"reclassify"')
 
@@ -108,7 +130,7 @@ def test_search_preview_project_apply_and_rebuild(trees, capsys, tmp_path):
     applied = json.loads(capsys.readouterr().out)
     assert applied["hidden"] == [record["id"]]
     assert applied["items"] == preview["items"]
-    assert applied["hint"] == preview["hint"]
+    assert applied["hint"] == localized["hint"]
     rebuilt = tmp_path / "rebuilt"
     result = ops.rebuild(rebuilt, False)
     assert not result["conflicts"] and not result["differs"]

@@ -6,9 +6,10 @@ import sys
 from collections import defaultdict
 from contextlib import contextmanager
 
-from . import ingest, lock, ops, provenance, query, store
+from . import ingest, loader, lock, ops, provenance, query, store
 from .capture import ORCHESTRATOR_MARKER
 from .importer import _external_import_turn
+from .language import resolve_language
 
 
 def _latest_corrections(root):
@@ -132,7 +133,7 @@ def _apply(root, local, top, undo, *, forget=None, undo_reason=None):
         return changes, skipped, compacted
 
 
-def reclassify_main(argv, *, prog="mneme reclassify", undo_reason=None):
+def reclassify_main(argv, *, prog="mneme reclassify", undo_reason=None, ko=False):
     parser = argparse.ArgumentParser(prog=prog, allow_abbrev=False)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--apply", action="store_true")
@@ -158,7 +159,9 @@ def reclassify_main(argv, *, prog="mneme reclassify", undo_reason=None):
         print(json.dumps({"dry_run": dry_run, "reasons": report, "skipped": skipped}))
         unhandled = undo.difference(ident for targets in changes.values() for ident in targets)
         if unhandled:
-            print(f"{prog}: could not undo {', '.join(sorted(unhandled))}", file=sys.stderr)
+            ids = ", ".join(sorted(unhandled))
+            message = f"숨기기를 되돌릴 수 없는 ID는 {ids}입니다." if ko else f"could not undo {ids}"
+            print(f"{prog}: {message}", file=sys.stderr)
             return 1
         return 0
     except (ValueError, OSError, sqlite3.Error) as error:
@@ -167,7 +170,8 @@ def reclassify_main(argv, *, prog="mneme reclassify", undo_reason=None):
 
 
 def forget_main(argv):
-    parser = argparse.ArgumentParser(prog="mneme forget", allow_abbrev=False)
+    ko = resolve_language() == "ko"
+    parser = loader._ContextParser(prog="mneme forget", allow_abbrev=False)
     parser.add_argument("ids", nargs="*", metavar="ID")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--search", metavar="QUERY")
@@ -175,18 +179,29 @@ def forget_main(argv):
     parser.add_argument("--project", metavar="PROJECT", help="Filter search by project")
     parser.add_argument("--apply", action="store_true", help="Hide the search results")
     parser.add_argument("--expect", type=int, metavar="N", help="Apply only if exactly N records match")
+    invalid = None
     try:
         args = parser.parse_args(argv)
         if sum((bool(args.ids), args.search is not None, bool(args.undo))) != 1:
-            parser.error("provide record IDs, --search QUERY, or --undo ID")
-        if args.search is None and (args.apply or args.project is not None):
-            parser.error("--project and --apply require --search")
-        if args.expect is not None and (not args.apply or args.expect < 0):
-            parser.error("--expect requires --search with --apply and a non-negative count")
+            invalid = ("기록 ID, --search QUERY, --undo ID 중 하나를 지정하세요." if ko else
+                       "provide record IDs, --search QUERY, or --undo ID")
+        elif args.search is None and (args.apply or args.project is not None):
+            invalid = ("--project와 --apply는 --search와 함께 사용하세요." if ko else
+                       "--project and --apply require --search")
+        elif args.expect is not None and (not args.apply or args.expect < 0):
+            invalid = ("--expect에는 0 이상의 정수를 지정하고 --search와 --apply를 함께 사용하세요." if ko else
+                       "--expect requires --search with --apply and a non-negative count")
+    except ValueError as error:
+        invalid = "잘못된 인자입니다. mneme forget --help에서 사용법을 확인하세요." if ko else str(error)
     except SystemExit as exit_status:
         return exit_status.code
+    if invalid is not None:
+        parser.print_usage(sys.stderr)
+        label = "오류" if ko else "error"
+        print(f"{parser.prog}: {label}: {invalid}", file=sys.stderr)
+        return 2
     if args.undo:
-        return reclassify_main(["--undo", *args.undo], prog=parser.prog, undo_reason=store.USER_FORGET)
+        return reclassify_main(["--undo", *args.undo], prog=parser.prog, undo_reason=store.USER_FORGET, ko=ko)
     try:
         ids = set(args.ids)
         result = {}
@@ -195,18 +210,24 @@ def forget_main(argv):
             if args.project is not None:
                 filters["project"] = args.project
             result = query._search(args.search, None, filters, preview=True)
-            result["hint"] = "Search checks the active DB. Use mneme forget with IDs for records in the previous DB."
+            result["hint"] = (
+                "현재 DB를 검색합니다. 직전 DB의 기록을 숨기려면 mneme forget에 ID를 지정하세요."
+                if ko else "Search checks the active DB. Use mneme forget with IDs for records in the previous DB."
+            )
             if not args.apply:
                 print(json.dumps(result, ensure_ascii=False))
                 return 0
             ids = {item["id"] for item in result["items"]}
             error = None
             if result["stale"]:
-                error = "Search snapshot is stale; retry when it is available"
+                error = ("최신 스냅샷을 읽을 수 없습니다. 읽을 수 있을 때 다시 실행하세요." if ko
+                         else "The search snapshot is stale. Retry when the latest snapshot is available.")
             elif result["truncated"]:
-                error = "Search results are truncated; narrow the query or use explicit IDs"
+                error = ("검색 결과가 잘렸습니다. 검색 범위를 좁히거나 ID를 지정하세요." if ko
+                         else "Search results are truncated. Narrow the query or specify IDs.")
             elif args.expect is not None and len(ids) != args.expect:
-                error = f"Expected {args.expect} search matches, found {len(ids)}"
+                error = (f"검색 결과를 {args.expect}건으로 지정했지만 {len(ids)}건을 찾았습니다." if ko
+                         else f"Expected {args.expect} search matches, found {len(ids)}")
             if error:
                 print(json.dumps(result, ensure_ascii=False))
                 raise ValueError(error)
@@ -230,10 +251,13 @@ def forget_main(argv):
         print(json.dumps({**result, "hidden": sorted(hidden), "pending": sorted(pending),
                           "missing": sorted(unhandled - pending), "skipped": skipped}, ensure_ascii=False))
         if pending:
-            print("mneme forget: 아직 적재 전입니다. 다음 적재 뒤 다시 실행하세요", file=sys.stderr)
+            message = ("아직 적재 전입니다. 다음 적재 뒤 다시 실행하세요" if ko else
+                       "Some records are pending ingest. Retry after the next ingest.")
+            print(f"mneme forget: {message}", file=sys.stderr)
         if compacted:
-            print("mneme forget: Some hidden records were already compacted. Existing summaries are unchanged.",
-                  file=sys.stderr)
+            message = ("이미 압축된 기록은 기존 요약에 남아 있습니다." if ko else
+                       "Some hidden records were already compacted and are still reflected in existing summaries.")
+            print(f"mneme forget: {message}", file=sys.stderr)
         return int(bool(unhandled))
     except (ValueError, OSError, sqlite3.Error) as error:
         print(f"mneme forget: {error}", file=sys.stderr)

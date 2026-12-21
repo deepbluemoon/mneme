@@ -601,7 +601,7 @@ def _count_check(name: str):
 
 def _retention_check():
     try:
-        settings = json.loads((Path.home() / ".claude" / "settings.json").read_text(encoding="utf-8"))
+        settings = json.loads(status.claude_settings_path().read_text(encoding="utf-8"))
         days = settings.get("cleanupPeriodDays", 30) if isinstance(settings, dict) else None
     except FileNotFoundError:
         days = 30

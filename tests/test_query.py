@@ -259,6 +259,9 @@ def test_query_cli(storage, capsys):
     assert json.loads(capsys.readouterr().out) == listing
     assert main(["get", ref]) == 0
     assert json.loads(capsys.readouterr().out)["items"][0]["content"] == "fixture record"
+    assert main(["get", _id(1)]) == 2
+    error = json.loads(capsys.readouterr().err)["error"]
+    assert error["code"] == "invalid_field" and """mneme get '{"db_n":0,"id":"<id>"}'""" in error["hint"]
     assert main(["search", "fixture", "--limit", "1", "--session-id", "fixture"]) == 0
     assert json.loads(capsys.readouterr().out) == listing
     assert main(["timeline", "--anchor", "invalid private input"]) == 2
@@ -322,6 +325,9 @@ def test_search_reuses_both_scopes_and_closes_indexes(storage, monkeypatch):
 
 def test_search_cli_guides_dash_prefixed_query(storage, capsys):
     _publish(storage, 0, (1, {"content": "Example: -foo"}))
+    assert main(["search"]) == 2
+    error = json.loads(capsys.readouterr().err)["error"]
+    assert error["code"] == "invalid_field" and "query is required" in error["hint"]
     assert main(["search", "-foo"]) == 2
     error = json.loads(capsys.readouterr().err)["error"]
     assert error["code"] == "invalid_field" and "mneme search -- <query>" in error["hint"]

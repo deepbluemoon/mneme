@@ -6,6 +6,10 @@ from contextlib import closing
 from pathlib import Path
 
 
+def claude_home():
+    return Path(os.getenv("CLAUDE_CONFIG_DIR") or Path.home() / ".claude").expanduser()
+
+
 def codex_home():
     return Path(os.getenv("CODEX_HOME") or Path.home() / ".codex").expanduser()
 

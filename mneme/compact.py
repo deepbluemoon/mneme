@@ -543,7 +543,7 @@ def _plan(db, config: Config, root: Path, local: Path, number: int, *, auto: boo
     total = sum(r["token_count"] for r in rows)
     first = auto and bool(rows) and raw_total >= config.first_min and not _has_summary(db, root, local, number)
     if auto and not first and total <= config.threshold:
-        return total, "below_threshold"
+        return total, "below_threshold", first
     if force:
         targets = rows
     else:
@@ -577,8 +577,8 @@ def _plan(db, config: Config, root: Path, local: Path, number: int, *, auto: boo
         kept_ids = {row["id"] for project_rows in kept.values() for row in project_rows}
         targets = [row for row in rows if row["id"] not in kept_ids and row["created_at"] < cutoff]
     if not targets:
-        return total, "no_settled_targets"
-    return total, targets[::-1]
+        return total, "no_settled_targets", first
+    return total, targets[::-1], first
 
 
 def _groups(rows: list[dict], config: Config, own=()) -> dict[str, list[dict]]:
@@ -842,7 +842,7 @@ def _precheck(config: Config, root: Path, local: Path, number: int, device_id: s
         count, limit = db.execute("SELECT compact_count, max_compact FROM db_meta").fetchone()
         if count >= limit:
             return None
-        _, plan = _plan(db, config, root, local, number, auto=True, force=False)
+        _, plan, _ = _plan(db, config, root, local, number, auto=True, force=False)
         return _waiting(config, local, number, plan)
 
 
@@ -911,7 +911,7 @@ def compact_once(*, auto=False, dry_run=False, force=False) -> tuple[dict, int]:
 def _dry_run(config, root, local, number, *, auto, force) -> dict:
     with _read_only(local, number) as db:
         count, limit = db.execute("SELECT compact_count, max_compact FROM db_meta").fetchone()
-        total, plan = _plan(db, config, root, local, number, auto=auto, force=force)
+        total, plan, first = _plan(db, config, root, local, number, auto=auto, force=force)
         held = None
         if count < limit and not isinstance(plan, str):
             try:
@@ -925,7 +925,17 @@ def _dry_run(config, root, local, number, *, auto, force) -> dict:
               "compact_count": count, "max_compact": limit}
     if count >= limit:
         result["skipped"] = "max_compact_reached"
-    elif isinstance(plan, str):
+        return result
+    if first:
+        result["hint"] = f"First compaction requires at least {config.first_min:,} raw tokens and no previous summary."
+        if not force:
+            result["hint"] += " The first-compact retention cap applies."
+    elif auto:
+        result["hint"] = f"Automatic compaction requires more than {config.threshold:,} uncompacted tokens."
+    else:
+        result["hint"] = ("Manual preview skips the automatic threshold and first-compact retention cap. "
+                          "Use mneme compact --auto --dry-run to preview automatic target selection.")
+    if isinstance(plan, str):
         result["skipped"] = plan
     elif held:
         result["skipped"] = held
@@ -971,7 +981,7 @@ def _run(config, root, local, number, lease, check_lease, *, auto, force):
                 result["rollover"] = moved
             _record_status(local, result)
             return result, 0
-        total, plan = _plan(db, config, root, local, number, auto=auto, force=force)
+        total, plan, _ = _plan(db, config, root, local, number, auto=auto, force=force)
         if auto and (skipped := _waiting(config, local, number, plan)):
             return skipped, 0  # 복구·전환을 마친 뒤 새 요약 직전에 대기 조건을 다시 본다
         if isinstance(plan, str):
@@ -1026,7 +1036,7 @@ def _run(config, root, local, number, lease, check_lease, *, auto, force):
 def compact_main(argv) -> int:
     parser = argparse.ArgumentParser(prog="mneme compact")
     parser.add_argument("--auto", action="store_true", help="기준(D9)을 넘었을 때만 돈다")
-    parser.add_argument("--dry-run", action="store_true", help="대상과 조각만 보여 준다")
+    parser.add_argument("--dry-run", action="store_true", help="대상과 조각만 보여 준다. 자동 기준은 --auto와 함께 사용")
     parser.add_argument("--force", action="store_true", help="정착 구간·최신 보존분 없이 미압축 원본 전체")
     args = parser.parse_args(argv)
     try:

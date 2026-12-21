@@ -25,18 +25,33 @@ HISTORY_NOTICE = {
            "끄려면 MNEME_IMPORT_HISTORY=off 또는 mneme setup을 사용하세요.\n"),
 }
 
+SETUP_NOTICE = {
+    "en": (
+        "mneme stores prompts, subagent instructions, and file paths from history import in local SQLite.",
+        "Your agent's model reads Core and retrieved records. Records selected for compaction go to your summarizer.",
+        "If first compaction runs, it uses your summarizer's input tokens.",
+        "Set MNEME_CAPTURE=off to stop capture or MNEME_IMPORT_HISTORY=off to skip history import.",
+    ),
+    "ko": (
+        "mneme는 프롬프트, 하위 에이전트 지시, 기록 가져오기에서 찾은 파일 경로를 로컬 SQLite에 저장합니다.",
+        "에이전트 모델은 Core와 조회 결과를 읽고, 압축할 기록은 설정한 요약기로 전달됩니다.",
+        "첫 압축이 실행되면 요약기의 입력 토큰을 사용합니다.",
+        "MNEME_CAPTURE=off로 수집을 끄거나 MNEME_IMPORT_HISTORY=off로 과거 기록 가져오기를 건너뛸 수 있습니다.",
+    ),
+}
 
-def _save_decision(path, consent, skips, *, interactive, lang):
+
+def _save_decision(path, consent, skips, *, lang):
     path.parent.mkdir(parents=True, exist_ok=True)
     with wait_local_lock(path.with_suffix(".lock"), timeout=5):
         current = read_settings(path)
         ensure_language(current, explicit=lang)
-        if consent:
+        if consent is True:
             current.update(consented_at=utc_now(), declined=False,
                            skip=sorted(set(current["skip"]).union(skips)))
-        elif interactive or "declined" not in current:
+        elif consent is False:
             current.update(consented_at=None, declined=True)
-        if consent or interactive:
+        if consent is not None:
             current.pop("history_notice", None)
             current.pop("via", None)
         write_json(path, current)
@@ -136,18 +151,26 @@ def incremental_main(*, dry_run=False):
     return int(any(stats["errors"] for stats in results.values()))
 
 
-def _show_scan(groups, stream):
+def _show_scan(groups, stream, *, lang):
+    ko = lang == "ko"
     labels = {
         "importable": "가져올 수 있음",
         "unsupported": "찾았지만 미지원",
         "unavailable": "기록 없음·자동 불가",
+    } if ko else {
+        "importable": "Available for import",
+        "unsupported": "Found with unsupported history",
+        "unavailable": "No history available for automatic import",
     }
     for key, entries in groups.items():
         print(labels[key], file=stream)
         for entry in entries:
-            count = f" (경로 약 {entry['sources']}개)" if entry["sources"] else ""
+            sources = entry["sources"]
+            count = ""
+            if sources:
+                count = f" (경로 약 {sources}개)" if ko else f" (about {sources} paths)"
             note = f" — {entry['note']}" if "note" in entry else ""
-            skip = " [건너뜀]" if entry["skipped"] else ""
+            skip = (" [건너뜀]" if ko else " [skipped]") if entry["skipped"] else ""
             print(f"  {entry['name']}{count}{note}{skip}", file=stream)
 
 
@@ -179,21 +202,29 @@ def setup_main(argv):
             groups[group].append(entry)
 
         interactive = sys.stdin.isatty()
+        consent = True if args.yes else None
         if not args.json or (interactive and not args.yes):
-            _show_scan(groups, stream)
-        consent = args.yes
-        if not args.yes and interactive:
-            print("지원 도구의 과거 기록을 가져올까요? [y/N] ", end="", file=stream, flush=True)
-            consent = sys.stdin.readline().strip().lower() in {"y", "yes"}
+            lang = resolve_language(explicit=args.lang)
+            if interactive:
+                print(*SETUP_NOTICE[lang], sep="\n", file=stream)
+            _show_scan(groups, stream, lang=lang)
+            if interactive and not args.yes:
+                prompt = ("지원 도구의 과거 기록을 가져올까요?" if lang == "ko" else
+                          "Import past history from supported tools?")
+                print(f"{prompt} [y/n] ", end="", file=stream, flush=True)
+                choice = sys.stdin.readline().strip().lower()
+                if choice in {"n", "no", "y", "yes"}:
+                    consent = choice in {"y", "yes"}
         history_disabled = os.environ.get("MNEME_IMPORT_HISTORY") == "off"
-        if history_disabled:
+        if history_disabled and consent is not None:
             consent = False
-        result["consented"] = consent
-        skipped = _save_decision(path, consent, args.skip, interactive=interactive or history_disabled, lang=args.lang)
+        result["consented"] = consent is True
+        if consent is not None or args.lang is not None:
+            skipped = _save_decision(path, consent, args.skip, lang=args.lang)
         result["mcp"] = register(yes=args.yes, stream=stream, skipped=skipped.union(args.skip),
                                  interactive=interactive)
         status = int(any(item["status"] in ("failed", "conflict") for item in result["mcp"].values()))
-        if history_disabled:
+        if history_disabled and consent is not None:
             print("MNEME_IMPORT_HISTORY=off로 과거 기록을 건너뜁니다.", file=stream)
         elif not consent:
             print("가져오기와 MCP 등록에 모두 동의하면 mneme setup --yes를 실행하세요.", file=stream)

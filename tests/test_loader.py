@@ -122,6 +122,8 @@ def test_mcp_stdio_negotiates_lists_and_rejects_malformed_requests(storage):
         assert json.loads(result["content"][0]["text"]) == result["structuredContent"]
     codes = [-32602, -32602, -32601, -32600, -32700, -32700]
     assert [reply["error"]["code"] for reply in replies[5:-1]] == codes
+    assert replies[5]["error"]["message"] == "Unknown tool name. Use tools/list to see available tools."
+    assert replies[6]["error"]["message"] == "Invalid params"
     assert replies[-1]["result"] == {}
     assert stderr.splitlines() == ["invalid_field 1"] * 2 + [f"{code} 1" for code in codes]
 
@@ -470,6 +472,8 @@ def test_full_core_profiles_budget_and_trims_newest_original_tail(storage, capsy
     assert cloud_core["records"][0]["content"].endswith("마지막")
     expanded = json.loads(_context(capsys, "--format", "json", "--budget-tokens", "16000"))
     assert [r["content"] for r in expanded["records"]] == ["이전 기록에 검증할 합성 문장을 추가한다.", body]
+    md = _context(capsys, "--budget-tokens", "16000")
+    assert f'tokens="{_tokens(md)}"' in md and _tokens(md) != expanded["used_tokens"]
     limited = _context(capsys, "--profile", "cloud", "--budget-tokens", "90", "--max-chars", "250")
     assert "마지막" in limited and len(limited) <= 250 and _tokens(limited) <= 90
 
