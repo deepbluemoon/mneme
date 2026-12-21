@@ -1,0 +1,37 @@
+# mneme
+
+> mneme is persistent memory for Claude Code, Codex, and other AI coding agents: it keeps the prompts you type in local SQLite, summarizes them per project, and gives each new session a short Core.
+
+mneme records the prompts you type in Claude Code, Codex, Cursor, and agy (not the agents' replies) into one local SQLite store, redacting known secret patterns before writing. It summarizes them per project into decisions, requirements, and solved problems. Claude Code and Codex receive this Core automatically at session start; other agents fetch it through the CLI or a local MCP server, which can also search older prompts. mneme runs no server of its own; compaction sends selected records to your summarizer (`claude -p` by default). Open source under the MIT license, Python 3.11+, zero dependencies. Current version: 0.1.4.
+
+## Install
+
+- [Install in 30 seconds](https://github.com/deepbluemoon/mneme#install-in-30-seconds): Claude Code and Codex plugin commands, what is collected, what is sent to a model, first-compaction cost
+- [Other ways to install](https://github.com/deepbluemoon/mneme/blob/main/docs/INSTALL.md): Skills CLI, standalone CLI (`uv tool install git+https://github.com/deepbluemoon/mneme@v0.1.4`), Cursor and manual hooks, Windows, desktop apps and IDEs
+
+## Usage
+
+- [Usage](https://github.com/deepbluemoon/mneme#-usage): CLI commands such as `mneme context`, `mneme search`, `mneme forget`, `mneme project alias`, `mneme compact`
+- [How it works](https://github.com/deepbluemoon/mneme#-how-it-works): capture, import, summarization, Core injection, MCP tools
+- [Supported tools](https://github.com/deepbluemoon/mneme#-supported-tools): history import, live capture, and Core per tool
+- [Import and upgrade details (Korean)](https://github.com/deepbluemoon/mneme/blob/main/docs/USAGE.md): per-tool import behavior and upgrade steps
+
+## Configuration
+
+- [Configuration](https://github.com/deepbluemoon/mneme#-configuration): environment variables such as `MNEME_HOME`, `MNEME_CAPTURE`, `MNEME_SUMMARIZER`, `MNEME_COMPACT_*`
+
+## Privacy
+
+- [Privacy](https://github.com/deepbluemoon/mneme#-privacy): local storage, consent to import, data sent to models, redaction, sync
+- [Skip capture or import](https://github.com/deepbluemoon/mneme#skip-capture-or-import): `MNEME_IMPORT_HISTORY=off`, `#nomneme`, `MNEME_CAPTURE=off`, excluded sessions
+
+## FAQ
+
+- [FAQ](https://github.com/deepbluemoon/mneme#faq): where prompts go, using Claude Code and Codex together, turning it off, token use, supported tools
+- [Troubleshooting](https://github.com/deepbluemoon/mneme#-troubleshooting): missing context, MCP approval, snapshot errors, legacy schema
+
+## Optional
+
+- [Website](https://deepbluemoon.github.io/mneme/): product overview in English ([Korean](https://deepbluemoon.github.io/mneme/ko/))
+- [Full text for LLMs](https://deepbluemoon.github.io/mneme/llms-full.txt): README and the import guide in one plain-text file
+- [Korean README](https://github.com/deepbluemoon/mneme/blob/main/README.ko.md)

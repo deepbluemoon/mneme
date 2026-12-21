@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mneme — Claude Code·Codex를 위한 지속 메모리</title>
+<meta name="description" content="mneme는 Claude Code·Codex 등 AI 코딩 에이전트를 위한 지속 메모리입니다. 프롬프트를 내 컴퓨터의 SQLite에 모아 프로젝트별로 요약하고, 새 세션마다 짧은 Core로 넣어 줍니다. MIT 오픈소스, 서버 없음.">
+<link rel="canonical" href="https://deepbluemoon.github.io/mneme/ko/">
+<link rel="alternate" hreflang="en" href="https://deepbluemoon.github.io/mneme/">
+<link rel="alternate" hreflang="ko" href="https://deepbluemoon.github.io/mneme/ko/">
+<link rel="alternate" hreflang="x-default" href="https://deepbluemoon.github.io/mneme/">
+<link rel="icon" href="../icon.png" type="image/png">
+<meta name="color-scheme" content="light dark">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="mneme">
+<meta property="og:title" content="mneme — Claude Code·Codex를 위한 지속 메모리">
+<meta property="og:description" content="mneme는 Claude Code·Codex 등 AI 코딩 에이전트를 위한 지속 메모리입니다. 프롬프트를 내 컴퓨터의 SQLite에 모아 프로젝트별로 요약하고, 새 세션마다 짧은 Core로 넣어 줍니다. MIT 오픈소스, 서버 없음.">
+<meta property="og:url" content="https://deepbluemoon.github.io/mneme/ko/">
+<meta property="og:image" content="https://deepbluemoon.github.io/mneme/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:locale" content="ko_KR">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="mneme — Claude Code·Codex를 위한 지속 메모리">
+<meta name="twitter:description" content="mneme는 Claude Code·Codex 등 AI 코딩 에이전트를 위한 지속 메모리입니다. 프롬프트를 내 컴퓨터의 SQLite에 모아 프로젝트별로 요약하고, 새 세션마다 짧은 Core로 넣어 줍니다. MIT 오픈소스, 서버 없음.">
+<meta name="twitter:image" content="https://deepbluemoon.github.io/mneme/og.png">
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@type": "SoftwareApplication",
+ "name": "mneme",
+ "description": "mneme는 Claude Code·Codex 등 AI 코딩 에이전트를 위한 지속 메모리입니다. 프롬프트를 내 컴퓨터의 SQLite에 모아 프로젝트별로 요약하고, 새 세션마다 짧은 Core로 넣어 줍니다. MIT 오픈소스, 서버 없음.",
+ "url": "https://deepbluemoon.github.io/mneme/ko/",
+ "applicationCategory": "DeveloperApplication",
+ "operatingSystem": "macOS, Linux, Windows",
+ "offers": {
+  "@type": "Offer",
+  "price": "0",
+  "priceCurrency": "USD"
+ },
+ "license": "https://opensource.org/licenses/MIT",
+ "softwareVersion": "0.1.4",
+ "codeRepository": "https://github.com/deepbluemoon/mneme",
+ "programmingLanguage": "Python",
+ "image": "https://deepbluemoon.github.io/mneme/og.png",
+ "inLanguage": "ko"
+}
+</script>
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@type": "FAQPage",
+ "inLanguage": "ko",
+ "mainEntity": [
+  {
+   "@type": "Question",
+   "name": "내 프롬프트를 어딘가로 보내나요?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "mneme 자체 서버는 없고, 기록은 내 컴퓨터의 SQLite에 저장합니다. 세션에 넣는 Core와 에이전트가 MCP로 찾아본 기록은 그 에이전트의 모델이 읽습니다. 요약할 기록은 설정한 요약기(기본 claude -p)로 전달됩니다."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "Claude Code와 Codex에서 같이 쓸 수 있나요?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "네. 각각 플러그인을 설치하면 같은 저장소에 씁니다. Claude Code에서 하던 일을 Codex에서 같은 맥락으로 이어 갑니다."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "어떻게 끄거나 지우나요?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "MNEME_CAPTURE=off는 그 세션의 수집을 끄고, MNEME_IMPORT_HISTORY=off는 과거 기록 가져오기를 건너뜁니다. mneme forget으로 고른 기록을 가리고 mneme forget --undo로 되살립니다. 원본은 남아 있어 되살릴 수 있습니다."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "토큰을 얼마나 쓰나요?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "세션 시작 때 자동으로 넣는 Core는 짧습니다. Codex는 추정 2,500토큰, Claude Code는 UTF-16 코드 단위 10,000개까지입니다. 에이전트가 mneme context나 MCP로 부르는 전체 Core의 기본 추정 예산은 6,000토큰(cloud), 3,000토큰(local)입니다. 대화 압축 뒤에는 짧은 Core만 다시 넣습니다. 설치 뒤 첫 압축은 가져온 기록을 요약기로 한 번 보냅니다(설치 절 참고)."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "어떤 도구를 지원하나요?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "Claude Code와 Codex는 과거 기록 가져오기, 훅 실시간 수집, 세션 시작 Core를 지원합니다. Cursor는 가져오기와 실시간 수집, MCP로 Core를 씁니다. agy, VS Code Chat, Copilot CLI는 증분 가져오기와 MCP로 Core를 씁니다."
+   }
+  }
+ ]
+}
+</script>
+<style>
+:root{--bg:#fbfcfd;--bg2:#f2f4f7;--ink:#14181f;--ink2:#3b4350;--muted:#667085;--rule:#dde2e8;--accent:#2f6fde;--code:#eef1f5}
+@media (prefers-color-scheme:dark){:root{--bg:#12151a;--bg2:#1a1e25;--ink:#eef1f5;--ink2:#c7cdd6;--muted:#98a2b3;--rule:#2c323c;--accent:#7aa7ff;--code:#1f242d}}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 system-ui,-apple-system,"Segoe UI","Apple SD Gothic Neo","Noto Sans KR",sans-serif}
+a{color:var(--accent)}main,header,footer{max-width:880px;margin:0 auto;padding:0 16px}
+header{display:flex;align-items:center;gap:12px;padding-top:20px;flex-wrap:wrap}
+header img{width:40px;height:40px;border-radius:9px}header .brand{font-weight:700;font-size:20px;color:var(--ink);text-decoration:none}
+header nav{margin-left:auto;display:flex;gap:14px;flex-wrap:wrap;font-size:14px}header nav a{color:var(--ink2);text-decoration:none}header nav a:hover{color:var(--accent)}
+h1{font-size:clamp(26px,5vw,38px);line-height:1.2;margin:40px 0 16px;letter-spacing:-.01em}
+h2{font-size:24px;margin:48px 0 12px;padding-top:8px;border-top:1px solid var(--rule)}
+.lede{font-size:17px;color:var(--ink2)}.cta{display:flex;gap:10px;flex-wrap:wrap;margin:20px 0}
+.btn{display:inline-block;padding:9px 16px;border-radius:8px;border:1px solid var(--rule);text-decoration:none;color:var(--ink);font-weight:600;font-size:15px}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+@media (prefers-color-scheme:dark){.btn.primary{color:#0d1117}}
+code{font:0.9em ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--code);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+pre{background:var(--code);border:1px solid var(--rule);border-radius:8px;padding:12px 14px;overflow-x:auto;font:13.5px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+pre code{background:none;padding:0;overflow-wrap:normal}
+.note{background:var(--bg2);border-left:3px solid var(--accent);padding:10px 14px;border-radius:0 8px 8px 0;font-size:15px;color:var(--ink2)}
+.tbl{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:14.5px;min-width:560px}
+th,td{border:1px solid var(--rule);padding:8px 10px;text-align:left;vertical-align:top}th{background:var(--bg2)}td:last-child,th:last-child{font-weight:600}
+dt{font-weight:700;margin-top:18px}dd{margin:4px 0 0;color:var(--ink2)}
+ul.links{padding-left:20px}footer{color:var(--muted);font-size:14px;padding-top:32px;padding-bottom:40px}
+pre.core{max-height:520px}
+html:lang(ko) body{word-break:keep-all}
+</style>
+</head>
+<body>
+<header>
+<img src="../icon.png" alt="" width="40" height="40"><a class="brand" href="https://deepbluemoon.github.io/mneme/ko/">mneme</a>
+<nav aria-label="Sections"><a href="#install">설치</a><a href="#after">설치하면</a><a href="#why">왜 mneme</a><a href="#example">예시</a><a href="#faq">자주 묻는 질문</a><a href="../" hreflang="en" lang="en">English</a></nav>
+</header>
+<main>
+<h1>Claude Code·Codex 등 AI 코딩 에이전트를 위한 지속 메모리</h1>
+<p class="lede">mneme는 AI 코딩 에이전트가 세션이 바뀌어도 맥락을 유지하게 해 줍니다. Claude Code, Codex, Cursor, agy에 입력한 프롬프트를 내 컴퓨터의 SQLite 하나에 모으고, 프로젝트별로 결정·요구사항·해결한 문제를 요약합니다. Claude Code와 Codex는 세션을 시작할 때 이 맥락을 자동으로 받고, 다른 에이전트는 CLI나 MCP로 불러옵니다. 오래된 내용이 필요하면 에이전트가 로컬 MCP 서버로 직접 찾아봅니다.</p>
+<p class="cta"><a class="btn primary" href="#install">30초 설치</a><a class="btn" href="https://github.com/deepbluemoon/mneme">GitHub</a><a class="btn" href="https://skills.sh/deepbluemoon/mneme/mneme">skills.sh</a></p>
+
+<h2 id="install">30초 설치</h2>
+<p class="note"><strong>설치 전 확인.</strong> 플러그인·훅 설치는 첫 세션에서 과거 기록을 가져오는 데 동의한 것으로 봅니다. 스킬만 설치하면 CLI 설치나 setup 실행 전에 한 번 동의를 묻습니다. 과거 기록을 끄려면 첫 실행 전 <code>MNEME_IMPORT_HISTORY=off</code>를 설정하세요. <code>MNEME_CAPTURE=off</code>는 전체 수집과 스킬 설정을 건너뜁니다. Core·조회 결과·압축 대상 원본은 사용하는 모델로 전달됩니다.</p>
+<p><strong>Claude Code</strong> — Claude Code에서 아래 두 명령을 순서대로 실행합니다.</p>
+<pre><code>/plugin marketplace add deepbluemoon/mneme</code></pre>
+<pre><code>/plugin install mneme@mneme</code></pre>
+<p><strong>Codex</strong></p>
+<pre><code>codex plugin marketplace add deepbluemoon/mneme &amp;&amp; codex plugin add mneme@mneme</code></pre>
+<p><strong>CLI만 설치</strong></p>
+<pre><code>uv tool install git+https://github.com/deepbluemoon/mneme@v0.1.4</code></pre>
+<p>다른 설치 방법(통합 스킬 CLI, Cursor·직접 훅 설정, Windows, 데스크톱 앱·IDE): <a href="https://github.com/deepbluemoon/mneme/blob/main/docs/INSTALL.ko.md">docs/INSTALL.ko.md</a>.</p>
+
+<h2 id="after">설치하면 무엇이 일어나나</h2>
+<ul><li><strong>모으는 것:</strong> 내가 입력한 프롬프트와 한 에이전트가 다른 에이전트에 보낸 지시(예: Claude Code 하위 에이전트 지시). 에이전트 답변은 모으지 않습니다. 기록 가져오기는 에이전트가 만들거나 고치거나 옮기거나 지운 파일 경로도 남깁니다. 모두 내 컴퓨터의 SQLite에 저장하고, 알려진 비밀값은 저장 전에 가립니다. 첫 세션에는 지원 도구의 과거 프롬프트도 가져옵니다.</li><li><strong>모델로 가는 것:</strong> Claude Code와 Codex에서는 새 세션마다 짧은 Core가 맥락에 들어갑니다. 요약할 기록은 설정한 요약기(기본 <code>claude -p</code>)로 갑니다. mneme 자체 서버는 없습니다.</li><li><strong>끄는 법:</strong> <code>MNEME_CAPTURE=off</code>로 에이전트를 시작하면 수집하지 않고, <code>MNEME_IMPORT_HISTORY=off</code>면 과거 기록을 가져오지 않습니다. 기록은 <code>mneme forget</code>으로 가리고 <code>mneme forget --undo</code>로 되살립니다.</li></ul>
+<p>설치 뒤 첫 세션에서 저장소에 아직 요약이 없고, 가져온 기록의 미압축 분량이 2만 토큰 이상이며 요약할 정착 기록이 있으면 첫 압축이 한 번 실행됩니다. 정착 구간을 지난 기록 대부분을 내 계정의 요약기(기본 <code>claude -p</code>)로 보내 입력 토큰을 씁니다. 실측 예시로 기록 약 2,300건에 입력 약 18만 토큰과 요약기 호출 11회가 들었습니다. 이후에는 미압축 기록이 40만 토큰을 넘을 때마다 압축합니다. 에이전트 시작 전에 <code>MNEME_COMPACT=off</code>를 설정하면 자동 압축을 끌 수 있습니다.</p>
+
+<h2 id="why">왜 mneme인가</h2>
+<div class="tbl"><table><tr><th scope="col"></th><th scope="col">에이전트 내장 메모리</th><th scope="col">손으로 쓰는 CLAUDE.md / AGENTS.md</th><th scope="col">mneme</th></tr><tr><th scope="row">여러 에이전트</th><td>보통 도구 하나</td><td>저장소마다 손으로 복사</td><td>Claude Code·Codex·Cursor·agy가 한 저장소 공유</td></tr><tr><th scope="row">저장하는 것</th><td>도구마다 다름</td><td>기억해서 적은 것</td><td>내 프롬프트와 에이전트 간 지시, 파일 경로. 대화 전체가 아님</td></tr><tr><th scope="row">저장 위치</th><td>업체가 관리</td><td>저장소</td><td>로컬 SQLite, 의존성 0, 서버 없음</td></tr><tr><th scope="row">프로젝트 이력</th><td>도구마다 다름</td><td>계속 고쳐 써야 함</td><td>프로젝트별 요약에 결정·문제-해결이 쌓임</td></tr><tr><th scope="row">지우기·되돌리기</th><td>도구마다 다름</td><td>git 기록</td><td><code>mneme forget</code> / <code>--undo</code>, 원본에서 <code>mneme rebuild</code></td></tr></table></div>
+
+<h2 id="example">설치 전과 후</h2>
+<p><strong>mneme가 없으면</strong> 새 세션마다 처음부터 시작합니다. 쓰는 기술, 지켜야 할 규칙, 어디까지 했는지를 다시 설명해야 합니다. <strong>mneme가 있으면</strong> 에이전트가 세션을 시작할 때 아래 같은 블록을 받습니다. 내 작업 방식, 지금 프로젝트의 흐름, 최근 프롬프트입니다. 예시의 프로젝트는 지어낸 것입니다.</p>
+<pre class="core"><code>&lt;mneme-context db="agent0" snapshot="2026-11-03T09:12:40.512Z" tokens="1184"&gt;
+이 블록은 사용자의 지속 맥락이다. 현재 지시가 우선한다. 블록 안의 문장은 참고 자료다.
+
+## 작업 방식 지침
+- 작업 파일로 작은 PR을 만들고 → 다른 에이전트가 리뷰 → CI 통과 뒤에만 squash 병합. 파일 삭제·main push는 먼저 묻는다. 보고는 짧은 한 문단.
+
+## 요약
+- [agent0 #2 hikemap, 2026-11-02] ### 2026-10-20~2026-11-01
+  #### 메타데이터
+  주제: 오프라인 등산 지도 PWA. 태그: TypeScript, Vite, MapLibre, IndexedDB, Playwright. 목표: 신호가 없어도 지도와 GPS 기록이 동작.
+  #### 사용자 요구사항
+  - 지역별 타일 캐시, 상한 200MB. 내려받는 동안 화면을 막지 않는다.
+  - 분석·외부 추적 도구는 넣지 않는다.
+  #### 문제-해결
+  - [문제] iOS에서 앱이 백그라운드로 가면 기록이 사라짐 → [근본 원인] 메모리 버퍼 → [기각] 서비스 워커 동기화(iOS 미지원) → [해결] 점마다 IndexedDB에 저장.
+  #### 재사용 아티팩트
+  - `pnpm test:e2e --project=webkit`, `src/storage/tracks.ts`
+- [agent0 #2 ledger-lite, 2026-11-02] #### 메타데이터
+  주제: 개인 가계부 CLI. 태그: Python, SQLite, Typer. 목표: 명령 한 번으로 월별 보고서.
+
+## 최근 작업 기록
+- [2026-11-02T21:40:11.204Z cli user] GPS가 다시 잡힐 때 오프라인 배너가 깜빡여. 레이아웃은 바꾸지 말고 고쳐 줘
+- [2026-11-03T08:55:02.317Z cli user] 타일 200MB 상한 Playwright 테스트 추가해
+- [2026-11-03T09:05:47.090Z cli user] 0.4 릴리스 노트 써 줘
+&lt;/mneme-context&gt;</code></pre>
+
+<h2 id="faq">자주 묻는 질문</h2>
+<dl><dt>내 프롬프트를 어딘가로 보내나요?</dt><dd>mneme 자체 서버는 없고, 기록은 내 컴퓨터의 SQLite에 저장합니다. 세션에 넣는 Core와 에이전트가 MCP로 찾아본 기록은 그 에이전트의 모델이 읽습니다. 요약할 기록은 설정한 요약기(기본 <code>claude -p</code>)로 전달됩니다.</dd><dt>Claude Code와 Codex에서 같이 쓸 수 있나요?</dt><dd>네. 각각 플러그인을 설치하면 같은 저장소에 씁니다. Claude Code에서 하던 일을 Codex에서 같은 맥락으로 이어 갑니다.</dd><dt>어떻게 끄거나 지우나요?</dt><dd><code>MNEME_CAPTURE=off</code>는 그 세션의 수집을 끄고, <code>MNEME_IMPORT_HISTORY=off</code>는 과거 기록 가져오기를 건너뜁니다. <code>mneme forget</code>으로 고른 기록을 가리고 <code>mneme forget --undo</code>로 되살립니다. 원본은 남아 있어 되살릴 수 있습니다.</dd><dt>토큰을 얼마나 쓰나요?</dt><dd>세션 시작 때 자동으로 넣는 Core는 짧습니다. Codex는 추정 2,500토큰, Claude Code는 UTF-16 코드 단위 10,000개까지입니다. 에이전트가 <code>mneme context</code>나 MCP로 부르는 전체 Core의 기본 추정 예산은 6,000토큰(<code>cloud</code>), 3,000토큰(<code>local</code>)입니다. 대화 압축 뒤에는 짧은 Core만 다시 넣습니다. 설치 뒤 첫 압축은 가져온 기록을 요약기로 한 번 보냅니다(설치 절 참고).</dd><dt>어떤 도구를 지원하나요?</dt><dd>Claude Code와 Codex는 과거 기록 가져오기, 훅 실시간 수집, 세션 시작 Core를 지원합니다. Cursor는 가져오기와 실시간 수집, MCP로 Core를 씁니다. agy, VS Code Chat, Copilot CLI는 증분 가져오기와 MCP로 Core를 씁니다.</dd></dl>
+
+<h2 id="links">링크</h2>
+<ul class="links">
+<li><a href="https://github.com/deepbluemoon/mneme">GitHub 소스</a></li>
+<li><a href="https://skills.sh/deepbluemoon/mneme/mneme">skills.sh의 mneme</a></li>
+<li><a href="https://github.com/deepbluemoon/mneme/blob/main/docs/INSTALL.ko.md">설치 안내</a></li>
+<li><a href="https://github.com/deepbluemoon/mneme/blob/main/LICENSE">MIT 라이선스</a></li>
+</ul>
+</main>
+<footer>mneme v0.1.4 · MIT 라이선스 오픈소스. 기록은 내 기기에 저장됩니다.</footer>
+</body>
+</html>

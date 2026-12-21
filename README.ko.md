@@ -17,6 +17,8 @@ mneme는 AI 코딩 에이전트가 세션이 바뀌어도 맥락을 유지하게
 ![MCP](https://img.shields.io/badge/MCP-5_tools-111827.svg)
 [![Security: A — Skills Directory](https://www.skillsdirectory.com/api/skills/deepbluemoon-mneme/badge)](https://www.skillsdirectory.com/skills/deepbluemoon-mneme)
 
+**웹사이트:** [deepbluemoon.github.io/mneme/ko](https://deepbluemoon.github.io/mneme/ko/)
+
 </div>
 
 ## 30초 설치

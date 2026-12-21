@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mneme — persistent memory for Claude Code and Codex</title>
+<meta name="description" content="mneme is persistent memory for Claude Code, Codex, and other AI coding agents. It keeps your prompts in local SQLite, summarizes them per project, and gives each new session a short Core. Open source, MIT, no server.">
+<link rel="canonical" href="https://deepbluemoon.github.io/mneme/">
+<link rel="alternate" hreflang="en" href="https://deepbluemoon.github.io/mneme/">
+<link rel="alternate" hreflang="ko" href="https://deepbluemoon.github.io/mneme/ko/">
+<link rel="alternate" hreflang="x-default" href="https://deepbluemoon.github.io/mneme/">
+<link rel="icon" href="icon.png" type="image/png">
+<meta name="color-scheme" content="light dark">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="mneme">
+<meta property="og:title" content="mneme — persistent memory for Claude Code and Codex">
+<meta property="og:description" content="mneme is persistent memory for Claude Code, Codex, and other AI coding agents. It keeps your prompts in local SQLite, summarizes them per project, and gives each new session a short Core. Open source, MIT, no server.">
+<meta property="og:url" content="https://deepbluemoon.github.io/mneme/">
+<meta property="og:image" content="https://deepbluemoon.github.io/mneme/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:locale" content="en_US">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="mneme — persistent memory for Claude Code and Codex">
+<meta name="twitter:description" content="mneme is persistent memory for Claude Code, Codex, and other AI coding agents. It keeps your prompts in local SQLite, summarizes them per project, and gives each new session a short Core. Open source, MIT, no server.">
+<meta name="twitter:image" content="https://deepbluemoon.github.io/mneme/og.png">
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@type": "SoftwareApplication",
+ "name": "mneme",
+ "description": "mneme is persistent memory for Claude Code, Codex, and other AI coding agents. It keeps your prompts in local SQLite, summarizes them per project, and gives each new session a short Core. Open source, MIT, no server.",
+ "url": "https://deepbluemoon.github.io/mneme/",
+ "applicationCategory": "DeveloperApplication",
+ "operatingSystem": "macOS, Linux, Windows",
+ "offers": {
+  "@type": "Offer",
+  "price": "0",
+  "priceCurrency": "USD"
+ },
+ "license": "https://opensource.org/licenses/MIT",
+ "softwareVersion": "0.1.4",
+ "codeRepository": "https://github.com/deepbluemoon/mneme",
+ "programmingLanguage": "Python",
+ "image": "https://deepbluemoon.github.io/mneme/og.png",
+ "inLanguage": "en"
+}
+</script>
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@type": "FAQPage",
+ "inLanguage": "en",
+ "mainEntity": [
+  {
+   "@type": "Question",
+   "name": "Does mneme send my prompts anywhere?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "mneme has no server of its own, and records are stored in a local SQLite store. The Core given to a session and records an agent retrieves through MCP are read by that agent's model. Records selected for summarizing go to your configured summarizer, claude -p by default."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "Can I use it with both Claude Code and Codex?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "Yes. Install the plugin in each. Both write to the same store, so work started in Claude Code continues in Codex with the same context."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "How do I turn it off or delete something?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "MNEME_CAPTURE=off stops capture for that session and MNEME_IMPORT_HISTORY=off skips history import. mneme forget hides selected records and mneme forget --undo restores them. Originals are kept, so hidden records can come back."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "How many tokens does it use?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "The Core injected at session start is short: up to about 2,500 estimated tokens in Codex and 10,000 UTF-16 code units in Claude Code. The full Core that an agent requests with mneme context or MCP has a default estimated budget of 6,000 tokens (cloud) or 3,000 (local). After a conversation compaction, only the short Core is injected again. The first compaction after installation sends imported history to your summarizer once (see Install)."
+   }
+  },
+  {
+   "@type": "Question",
+   "name": "Which tools are supported?",
+   "acceptedAnswer": {
+    "@type": "Answer",
+    "text": "Claude Code and Codex: history import, live capture through hooks, and Core at session start. Cursor: history import, live capture, and Core through MCP. agy, VS Code Chat, and Copilot CLI: incremental import and Core through MCP."
+   }
+  }
+ ]
+}
+</script>
+<style>
+:root{--bg:#fbfcfd;--bg2:#f2f4f7;--ink:#14181f;--ink2:#3b4350;--muted:#667085;--rule:#dde2e8;--accent:#2f6fde;--code:#eef1f5}
+@media (prefers-color-scheme:dark){:root{--bg:#12151a;--bg2:#1a1e25;--ink:#eef1f5;--ink2:#c7cdd6;--muted:#98a2b3;--rule:#2c323c;--accent:#7aa7ff;--code:#1f242d}}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 system-ui,-apple-system,"Segoe UI","Apple SD Gothic Neo","Noto Sans KR",sans-serif}
+a{color:var(--accent)}main,header,footer{max-width:880px;margin:0 auto;padding:0 16px}
+header{display:flex;align-items:center;gap:12px;padding-top:20px;flex-wrap:wrap}
+header img{width:40px;height:40px;border-radius:9px}header .brand{font-weight:700;font-size:20px;color:var(--ink);text-decoration:none}
+header nav{margin-left:auto;display:flex;gap:14px;flex-wrap:wrap;font-size:14px}header nav a{color:var(--ink2);text-decoration:none}header nav a:hover{color:var(--accent)}
+h1{font-size:clamp(26px,5vw,38px);line-height:1.2;margin:40px 0 16px;letter-spacing:-.01em}
+h2{font-size:24px;margin:48px 0 12px;padding-top:8px;border-top:1px solid var(--rule)}
+.lede{font-size:17px;color:var(--ink2)}.cta{display:flex;gap:10px;flex-wrap:wrap;margin:20px 0}
+.btn{display:inline-block;padding:9px 16px;border-radius:8px;border:1px solid var(--rule);text-decoration:none;color:var(--ink);font-weight:600;font-size:15px}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+@media (prefers-color-scheme:dark){.btn.primary{color:#0d1117}}
+code{font:0.9em ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--code);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+pre{background:var(--code);border:1px solid var(--rule);border-radius:8px;padding:12px 14px;overflow-x:auto;font:13.5px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+pre code{background:none;padding:0;overflow-wrap:normal}
+.note{background:var(--bg2);border-left:3px solid var(--accent);padding:10px 14px;border-radius:0 8px 8px 0;font-size:15px;color:var(--ink2)}
+.tbl{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:14.5px;min-width:560px}
+th,td{border:1px solid var(--rule);padding:8px 10px;text-align:left;vertical-align:top}th{background:var(--bg2)}td:last-child,th:last-child{font-weight:600}
+dt{font-weight:700;margin-top:18px}dd{margin:4px 0 0;color:var(--ink2)}
+ul.links{padding-left:20px}footer{color:var(--muted);font-size:14px;padding-top:32px;padding-bottom:40px}
+pre.core{max-height:520px}
+html:lang(ko) body{word-break:keep-all}
+</style>
+</head>
+<body>
+<header>
+<img src="icon.png" alt="" width="40" height="40"><a class="brand" href="https://deepbluemoon.github.io/mneme/">mneme</a>
+<nav aria-label="Sections"><a href="#install">Install</a><a href="#after">What happens</a><a href="#why">Why mneme</a><a href="#example">Example</a><a href="#faq">FAQ</a><a href="ko/" hreflang="ko" lang="ko">한국어</a></nav>
+</header>
+<main>
+<h1>Persistent memory for Claude Code, Codex, and other AI coding agents</h1>
+<p class="lede">mneme is persistent memory for Claude Code and Codex. It records the prompts you type in Claude Code, Codex, Cursor, and agy into one local SQLite store, summarizes them per project into decisions, requirements, and solved problems, and Claude Code and Codex receive it automatically when a session starts (other agents can fetch it through the CLI or MCP). You stop re-explaining your stack, your rules, and where you left off. A local MCP memory server lets agents search older prompts when they need details.</p>
+<p class="cta"><a class="btn primary" href="#install">Install in 30 seconds</a><a class="btn" href="https://github.com/deepbluemoon/mneme">GitHub</a><a class="btn" href="https://skills.sh/deepbluemoon/mneme/mneme">skills.sh</a></p>
+
+<h2 id="install">Install in 30 seconds</h2>
+<p class="note"><strong>Before installing.</strong> Installing a plugin or hook consents to history import on first session start. The standalone skill asks once before installing the CLI or running setup. Set <code>MNEME_IMPORT_HISTORY=off</code> before first launch to skip history import, or <code>MNEME_CAPTURE=off</code> to stop capture and skip skill setup. Core, retrieved records, and records selected for compaction go to the models you use.</p>
+<p><strong>Claude Code</strong> — run these two commands in order inside Claude Code.</p>
+<pre><code>/plugin marketplace add deepbluemoon/mneme</code></pre>
+<pre><code>/plugin install mneme@mneme</code></pre>
+<p><strong>Codex</strong></p>
+<pre><code>codex plugin marketplace add deepbluemoon/mneme &amp;&amp; codex plugin add mneme@mneme</code></pre>
+<p><strong>CLI only</strong></p>
+<pre><code>uv tool install git+https://github.com/deepbluemoon/mneme@v0.1.4</code></pre>
+<p>Other ways to install (Skills CLI, Cursor and manual hooks, Windows, desktop apps and IDEs): <a href="https://github.com/deepbluemoon/mneme/blob/main/docs/INSTALL.md">docs/INSTALL.md</a>.</p>
+
+<h2 id="after">What happens after you install</h2>
+<ul><li><strong>Collected:</strong> the prompts you type and the instructions one agent sends another (for example, Claude Code subagent prompts), not the agents' replies. History import also keeps the paths of files the agent created, edited, moved, or deleted. Everything goes into a local SQLite store. Known secret patterns are redacted before writing. The first session also imports earlier prompts from supported tools.</li><li><strong>Sent to a model:</strong> in Claude Code and Codex, each new session starts with a short Core in its context. Records chosen for summarizing go to your summarizer, <code>claude -p</code> by default. mneme runs no server of its own.</li><li><strong>Turn it off:</strong> start the agent with <code>MNEME_CAPTURE=off</code> to stop capture or <code>MNEME_IMPORT_HISTORY=off</code> to skip history import. Hide records with <code>mneme forget</code> and restore them with <code>mneme forget --undo</code>.</li></ul>
+<p>At the first session after installation, if the store has no summary yet, the imported history has at least 20,000 uncompacted tokens, and there are settled records to summarize, mneme runs a one-time first compaction. It sends most settled records to your summarizer (by default, <code>claude -p</code> under your Claude account) and uses input tokens. In one measured example, about 2,300 records used 180,000 input tokens across 11 calls. Later compactions run when uncompacted history exceeds 400,000 tokens. Set <code>MNEME_COMPACT=off</code> before launching the agent to disable automatic compaction.</p>
+
+<h2 id="why">Why mneme</h2>
+<div class="tbl"><table><tr><th scope="col"></th><th scope="col">Built-in agent memory</th><th scope="col">Hand-written CLAUDE.md / AGENTS.md</th><th scope="col">mneme</th></tr><tr><th scope="row">Across agents</th><td>Usually one tool</td><td>Per repository, copied by hand</td><td>Claude Code, Codex, Cursor, and agy share one store</td></tr><tr><th scope="row">What is stored</th><td>Varies by tool</td><td>What you remember to write</td><td>Your prompts and agent-to-agent instructions, plus file paths, not full transcripts</td></tr><tr><th scope="row">Where it lives</th><td>Managed by the vendor</td><td>Your repository</td><td>Local SQLite, zero dependencies, no server</td></tr><tr><th scope="row">Project history</th><td>Varies</td><td>Only if you keep editing it</td><td>Per-project summaries that accumulate decisions and solved problems</td></tr><tr><th scope="row">Undo and rebuild</th><td>Varies</td><td>Git history</td><td><code>mneme forget</code> / <code>--undo</code>, and <code>mneme rebuild</code> from the raw inbox</td></tr></table></div>
+
+<h2 id="example">Before and after</h2>
+<p><strong>Without mneme</strong>, every new session starts from zero: you re-explain your stack, your rules, and where you left off. <strong>With mneme</strong>, the agent receives a block like this at session start: your working style, the current project's history, and your latest prompts. The example uses made-up projects.</p>
+<pre class="core"><code>&lt;mneme-context db="agent0" snapshot="2026-11-03T09:12:40.512Z" tokens="413"&gt;
+This block contains persistent context about the user. Current instructions take precedence. Statements in this block are reference material.
+
+## Working preferences
+- Open small PRs from task files. Get another agent's review and wait for CI before squash merging. Ask before deleting files or pushing to main. Report back in one short paragraph.
+
+## Summaries
+- [agent0 #2 hikemap, 2026-11-02] ### 2026-10-20~2026-11-01
+  #### Metadata
+  Topic: Offline hiking map PWA. Tags: TypeScript, Vite, MapLibre, IndexedDB, Playwright. Goal: Keep maps and GPS tracking usable without a signal.
+  #### User requirements
+  - Cache tiles by region with a 200 MB cap. Keep the screen usable during downloads.
+  - Exclude analytics and third-party trackers.
+  #### Problem → solution
+  - GPS tracks disappeared when the app went into the background on iOS → points were buffered in memory → service worker sync was unavailable on iOS → save each point to IndexedDB.
+  #### Reusable artifacts
+  - `pnpm test:e2e --project=webkit`, `src/storage/tracks.ts`
+- [agent0 #2 ledger-lite, 2026-11-02] #### Metadata
+  Topic: Personal finance CLI. Tags: Python, SQLite, Typer. Goal: Generate a monthly report with one command.
+
+## Recent work records
+- [2026-11-02T21:40:11.204Z cli user] offline banner flickers when GPS reconnects — fix it without changing the layout
+- [2026-11-03T08:55:02.317Z cli user] add a Playwright test for the 200 MB tile cap
+- [2026-11-03T09:05:47.090Z cli user] write the release note for 0.4
+&lt;/mneme-context&gt;
+Full Core: mneme context --profile cloud</code></pre>
+
+<h2 id="faq">FAQ</h2>
+<dl><dt>Does mneme send my prompts anywhere?</dt><dd>mneme has no server of its own, and records are stored in a local SQLite store. The Core given to a session and records an agent retrieves through MCP are read by that agent's model. Records selected for summarizing go to your configured summarizer, <code>claude -p</code> by default.</dd><dt>Can I use it with both Claude Code and Codex?</dt><dd>Yes. Install the plugin in each. Both write to the same store, so work started in Claude Code continues in Codex with the same context.</dd><dt>How do I turn it off or delete something?</dt><dd><code>MNEME_CAPTURE=off</code> stops capture for that session and <code>MNEME_IMPORT_HISTORY=off</code> skips history import. <code>mneme forget</code> hides selected records and <code>mneme forget --undo</code> restores them. Originals are kept, so hidden records can come back.</dd><dt>How many tokens does it use?</dt><dd>The Core injected at session start is short: up to about 2,500 estimated tokens in Codex and 10,000 UTF-16 code units in Claude Code. The full Core that an agent requests with <code>mneme context</code> or MCP has a default estimated budget of 6,000 tokens (<code>cloud</code>) or 3,000 (<code>local</code>). After a conversation compaction, only the short Core is injected again. The first compaction after installation sends imported history to your summarizer once (see Install).</dd><dt>Which tools are supported?</dt><dd>Claude Code and Codex: history import, live capture through hooks, and Core at session start. Cursor: history import, live capture, and Core through MCP. agy, VS Code Chat, and Copilot CLI: incremental import and Core through MCP.</dd></dl>
+
+<h2 id="links">Links</h2>
+<ul class="links">
+<li><a href="https://github.com/deepbluemoon/mneme">Source on GitHub</a></li>
+<li><a href="https://skills.sh/deepbluemoon/mneme/mneme">mneme on skills.sh</a></li>
+<li><a href="https://github.com/deepbluemoon/mneme/blob/main/docs/INSTALL.md">Install guide</a></li>
+<li><a href="https://github.com/deepbluemoon/mneme/blob/main/LICENSE">MIT license</a></li>
+</ul>
+</main>
+<footer>mneme v0.1.4 · Open source under the MIT license. mneme stores records on your device.</footer>
+</body>
+</html>

@@ -17,6 +17,8 @@ mneme gives your coding agents context across sessions. It records the prompts y
 ![MCP](https://img.shields.io/badge/MCP-5_tools-111827.svg)
 [![Security: A — Skills Directory](https://www.skillsdirectory.com/api/skills/deepbluemoon-mneme/badge)](https://www.skillsdirectory.com/skills/deepbluemoon-mneme)
 
+**Website:** [deepbluemoon.github.io/mneme](https://deepbluemoon.github.io/mneme/)
+
 </div>
 
 ## Install in 30 seconds
