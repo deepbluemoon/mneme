@@ -1484,3 +1484,123 @@ def test_alias_target_with_existing_summary_stays_out_of_other(projects, capsys,
             SELECT r.project, s.project FROM records r JOIN records s ON r.summary_id=s.id
             WHERE s.compact_no=2
         """)) == {"alpha": "combined", "beta": "(기타)", None: "(기타)", "tiny": "(기타)"}
+
+
+@pytest.mark.parametrize("rollover", [False, True])
+def test_resummarize_chain_after_forget(projects, capsys, monkeypatch, rollover):
+    root, local, log = projects
+    monkeypatch.setenv("MNEME_MAX_COMPACT", "2" if rollover else "10")
+    monkeypatch.setenv("FAKE_SUMMARY", "예전 가짜 요약")
+    for day in (1, 2):
+        _project_records(root, _batch(day * 100, day, projects=("alpha",)))
+        assert _run(capsys, "--force")[0] == 0
+    old = _summaries(local)[-1]
+    ident = _rows(local)[0][0]
+    assert main(["forget", ident]) == 0
+    assert "mneme compact --resummarize" in capsys.readouterr().err
+    calls = _calls(log)
+    assert _run(capsys, "--resummarize", "--project", "beta")[1]["projects"] == 0
+    preview = _run(capsys, "--resummarize")[1]
+    assert preview["targets"] == 5 and preview["project_tokens"]["alpha"] == preview["target_tokens"] > 0
+    assert _calls(log) == calls
+    monkeypatch.setenv("MNEME_COMPACT", "off")
+    assert _run(capsys, "--auto")[1]["skipped"] == "disabled"
+    monkeypatch.delenv("MNEME_COMPACT")
+    prompts = []
+
+    def fake(config, prompt):
+        prompts.append(prompt)
+        return '{"work_style":""}' if "work_style" in prompt else '{"summary":"새 가짜 요약"}'
+
+    monkeypatch.setattr(compact, "_call", fake)
+    args = ["--auto"] if rollover else ["--resummarize", "--project", "alpha", "--apply"]
+    code, result = _run(capsys, *args)
+    assert code == 0 and result["summaries"] == 1
+    assert all("예전 가짜 요약" not in p and "2026-01-01T00:00:00.000Z" not in p for p in prompts)
+    assert any("2026-01-01T00:00:01.000Z" in p for p in prompts)
+    latest = _summaries(local, int(rollover))[-1]
+    assert latest[5] == old[0] and latest[3].count("새 가짜 요약") == (1 if rollover else 2)
+    assert latest[4] == old[4] and latest[4]
+    assert len(prompts) == (1 if rollover else 2)
+    if rollover:
+        assert "예전 가짜 요약" in latest[3] and "2026-01-02T" not in prompts[0]
+    with closing(sqlite3.connect(local / f"agent{int(rollover)}.db")) as db:
+        assert db.execute("SELECT compact_count FROM db_meta").fetchone() == ((0 if rollover else 2),)
+    assert main(["context", "--format", "json"]) == 0
+    summary, = json.loads(capsys.readouterr().out)["summaries"]
+    assert summary["id"] == latest[0]
+    assert _run(capsys, "--resummarize")[1]["projects"] == 0
+    assert not ops.rebuild(None, False)["differs"]
+    assert main(["forget", "--undo", ident]) == 0
+    capsys.readouterr()
+    assert _run(capsys, "--resummarize")[1]["targets"] == 6
+    assert not ops.rebuild(None, False)["differs"]
+
+
+def test_resummarize_merged_alias_and_empty_chain(projects, capsys, monkeypatch):
+    root, local, log = projects
+    monkeypatch.setenv("MNEME_MAX_COMPACT", "10")
+    _project_records(root, _batch(0, 1, projects=("alpha", "beta")))
+    assert _run(capsys, "--force")[0] == 0
+    _alias(capsys, "alpha", "beta", "--apply")
+    ids = [row[0] for row in _rows(local) if row[1] == "record"]
+    assert main(["forget", *ids]) == 0
+    capsys.readouterr()
+    assert _run(capsys, "--resummarize", "--project", "alpha")[1]["project_tokens"] == {"beta": 0}
+    calls = _calls(log)
+    assert _run(capsys, "--resummarize", "--apply")[0] == 0
+    assert _calls(log) == calls
+    assert _summaries(local)[-1][3] == "없음"
+    assert _run(capsys, "--resummarize")[1]["projects"] == 0
+    assert not ops.rebuild(None, False)["differs"]
+
+
+def test_resummary_undo_cap_and_short_original(projects, capsys, monkeypatch):
+    root, local, log = projects
+    batch = _batch(0, 1, projects=("alpha",))
+    _project_records(root, batch)
+    assert _run(capsys, "--force")[0] == 0
+    ids = [r[0] for r in _rows(local) if r[1] == "record"]
+    calls = _calls(log)
+    assert main(["forget", ids[0]]) == main(["forget", "--undo", ids[0]]) == 0
+    capsys.readouterr()
+    assert _run(capsys, "--resummarize")[1]["projects"] == 0
+    assert "skipped" in _run(capsys, "--auto")[1]
+    assert main(["forget", *ids[:2]]) == 0
+    capsys.readouterr()
+    monkeypatch.setenv("MNEME_RESUMMARIZE_AUTO_MAX", "1")
+    for lang, hint in (("en", "Run mneme compact --resummarize --apply manually."),
+                       ("ko", "mneme compact --resummarize --apply 필요")):
+        monkeypatch.setenv("MNEME_LANG", lang)
+        for args in (("--dry-run",), ("--auto", "--dry-run"), ("--resummarize",)):
+            assert _run(capsys, *args)[1]["resummarize_hint"] == hint
+        assert main(["status"]) == 0
+        assert hint in capsys.readouterr().out
+    assert "skipped" in _run(capsys, "--auto")[1]
+    assert _calls(log) == calls
+    monkeypatch.setenv("FAKE_SUMMARY", "x" * 300)
+    assert _run(capsys, "--resummarize", "--apply")[0] == 0
+    body = _summaries(local)[-1][3]
+    assert batch[2][3] in body and batch[0][3] not in body
+    assert _run(capsys, "--resummarize")[1]["projects"] == 0
+
+
+def test_resummary_held_allows_auto_compact(projects, capsys, monkeypatch):
+    root, local, _ = projects
+    monkeypatch.setenv("MNEME_MAX_COMPACT", "10")
+    _project_records(root, _batch(0, 1, projects=("alpha",)))
+    assert _run(capsys, "--force")[0] == 0
+    assert main(["forget", _rows(local)[0][0]]) == 0
+    capsys.readouterr()
+    original = compact.summarize
+
+    def fail_rebuild(*args, **kwargs):
+        if kwargs.get("rebuild"):
+            raise compact.Held("summarizer_failed")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(compact, "summarize", fail_rebuild)
+    for day in (2, 3):
+        _project_records(root, _batch(day * 100, day, projects=("beta",), size=800))
+        assert _run(capsys, "--auto")[1]["compacted"] > 0
+        assert json.loads((local / "resummary-status.json").read_text())["held"] == "summarizer_failed"

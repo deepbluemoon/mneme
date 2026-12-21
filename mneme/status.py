@@ -128,8 +128,16 @@ def read_status() -> dict:
     for path in (root / filename, local / filename):
         if path.is_file() and not path.is_symlink():
             check_snapshot_schema(path)
+    extra = {}
+    if number is not None and (local / filename).is_file():
+        from . import compact
+        with compact._read_only(local, number) as db:
+            extra.update(compact.resummary_hint(db, root, number))
+    if result := _compact_status(local / "resummary-status.json"):
+        extra["resummary"] = result
     lease = _read_lease(root / f"agent{number if number is not None else 0}.db.lock")
     return {
+        **extra,
         "device_id": ident,
         "writer": lease.device_id if lease else None,
         "epoch": lease.epoch if lease else None,
@@ -166,6 +174,10 @@ def status_main(argv) -> int:
         queued, quarantined = ("대기", "격리") if ko else ("Queued", "Quarantined")
         print(f"{snapshot_label} {snapshot}  {updated} {status['snapshot_at'] or '-'}")
         print(f"{queued} {status['queue']}  {quarantined} {status['quarantined']}")
+        if "resummarize_hint" in status:
+            print(status["resummarize_hint"])
+        if "resummary" in status:
+            print("Resummary  " + json.dumps(status["resummary"], ensure_ascii=False))
         compact = status["compact"]
         if compact:
             compact_label = "압축" if ko else "Compact"

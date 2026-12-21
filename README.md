@@ -41,7 +41,7 @@ codex plugin marketplace add deepbluemoon/mneme && codex plugin add mneme@mneme
 
 **Other ways to install** — Skills CLI, standalone CLI, Cursor and manual hooks, Windows, desktop apps and IDEs: see [docs/INSTALL.md](docs/INSTALL.md).
 
-**CLI only** — `uv tool install git+https://github.com/deepbluemoon/mneme@v0.1.3`
+**CLI only** — `uv tool install git+https://github.com/deepbluemoon/mneme@v0.1.4`
 
 Also listed on [skills.sh](https://skills.sh/deepbluemoon/mneme/mneme).
 
@@ -243,6 +243,14 @@ Incremental imports run in the background when Claude Code or Codex starts a ses
 | `MNEME_LIVE_INGEST` | — | Set to `off` to defer ingest after capture. |
 
 </details>
+
+## Uninstall
+
+- **Claude Code plugin** — Run `/plugin uninstall mneme@mneme` inside Claude Code.
+- **Codex plugin** — Run `codex plugin remove mneme@mneme` in a terminal.
+- **Standalone CLI** — Run `uv tool uninstall mneme`. If you registered mneme hooks or MCP manually, remove those entries from your client settings.
+
+To erase your mneme data as well, delete both `~/mneme-home` and `~/.local/share/mneme`. On Windows, the defaults are `%USERPROFILE%\mneme-home` and `%USERPROFILE%\.local\share\mneme`. If you set `MNEME_HOME` or `MNEME_LOCAL`, use the configured paths. Deleting both data directories erases all records and summaries stored by mneme. Your original Claude Code and Codex histories remain in their respective apps.
 
 ## 🔒 Privacy
 

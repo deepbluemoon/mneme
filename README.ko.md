@@ -41,7 +41,7 @@ codex plugin marketplace add deepbluemoon/mneme && codex plugin add mneme@mneme
 
 **다른 설치 방법** — 통합 스킬 CLI, CLI만 설치, Cursor·직접 훅 설정, Windows, 데스크톱 앱·IDE는 [docs/INSTALL.ko.md](docs/INSTALL.ko.md)를 보세요.
 
-**CLI만 설치** — `uv tool install git+https://github.com/deepbluemoon/mneme@v0.1.3`
+**CLI만 설치** — `uv tool install git+https://github.com/deepbluemoon/mneme@v0.1.4`
 
 [skills.sh](https://skills.sh/deepbluemoon/mneme/mneme)에도 올라가 있습니다.
 
@@ -236,6 +236,14 @@ Claude Code·Codex 플러그인에는 MCP가 포함됩니다. 수동 등록은 `
 | `MNEME_LIVE_INGEST` | — | `off`면 기록 직후 적재를 미룸 |
 
 </details>
+
+## 제거하기
+
+- **Claude Code 플러그인** — Claude Code 안에서 `/plugin uninstall mneme@mneme`를 실행합니다.
+- **Codex 플러그인** — 터미널에서 `codex plugin remove mneme@mneme`를 실행합니다.
+- **독립 CLI** — `uv tool uninstall mneme`를 실행합니다. mneme 훅이나 MCP를 수동으로 등록했다면 클라이언트 설정에서 해당 항목을 제거합니다.
+
+mneme 데이터도 지우려면 `~/mneme-home`과 `~/.local/share/mneme`를 모두 삭제합니다. Windows 기본 경로는 `%USERPROFILE%\mneme-home`과 `%USERPROFILE%\.local\share\mneme`입니다. `MNEME_HOME`이나 `MNEME_LOCAL`을 지정했다면 설정한 경로를 사용합니다. 두 데이터 폴더를 삭제하면 mneme에 저장된 모든 기록과 요약이 사라집니다. Claude Code와 Codex의 원래 대화 기록은 각 앱에 남습니다.
 
 ## 🔒 개인정보
 

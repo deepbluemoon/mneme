@@ -339,15 +339,56 @@ def apply(db: sqlite3.Connection, event: dict, record: dict, *, check_writer=Non
         return cursor.rowcount == 1
 
 
+def is_resummary(event):
+    """재요약은 정정 ID를 확인 처리하고 기존 원본의 summary_id는 그대로 둔다."""
+    if "summary_session" in event:
+        session = event["summary_session"]
+        if ("resummarized" not in event or event.get("multi_session") or not isinstance(session, str)
+                or not session.isprintable() or not 0 < len(session.encode()) <= 128):
+            raise ValueError("Invalid summary session")
+    if "resummarized" not in event:
+        return False
+    periods = event.get("period_ids", [])
+    if not isinstance(periods, list) or not all(isinstance(i, str) and UUID7.fullmatch(i) for i in periods):
+        raise ValueError("Invalid summary periods")
+    ids = event["resummarized"]
+    meta = event["summary"]["meta_json"]
+    if (event["compacted"] != [] or not isinstance(ids, list) or not ids
+            or not all(isinstance(i, str) and UUID7.fullmatch(i) for i in ids)
+            or len(ids) != len(set(ids)) or not meta.get("project")
+            or not (meta.get("supersedes") or (isinstance(meta.get("alias_sources"), dict)
+                                              and any(meta["alias_sources"].values())))):
+        raise ValueError("Invalid resummarization")
+    return True
+
+
+def resummary_events(db):
+    # Older exclusions predate the marker. Resolve their original summary without rewriting the inbox.
+    events = []
+    for raw, in db.execute("""SELECT event_json FROM applied_events
+                              WHERE event_json LIKE '%"reclassify"%' OR event_json LIKE '%"resummarized"%'
+                              ORDER BY id"""):
+        event = json.loads(raw)
+        if event["event"] == "reclassify" and "resummarize" not in event:
+            row = db.execute("""SELECT summary_id FROM records
+                                WHERE id=? AND compacted=1""", (event["target_id"],)).fetchone()
+            if row:
+                event["resummarize"] = row[0]
+                event["legacy"] = True
+        if "resummarize" in event or "resummarized" in event:
+            events.append(event)
+    return events
+
+
 def apply_compact(db: sqlite3.Connection, event: dict, *, check_writer=None, omitted=None) -> bool:
     """한 compact 이벤트를 트랜잭션 하나로 반영한다(03 §5). 이미 반영했으면 False."""
     if event["event"] != "compact":
         raise ValueError("Not a compact event")
     _check_number(db, event["db_n"])
     summary, targets = event["summary"], event["compacted"]
-    if not targets or len(set(targets)) != len(targets):
+    if not is_resummary(event) and (not targets or len(set(targets)) != len(targets)):
         raise ValueError("Invalid compact targets")
-    sessions = set()
+    sessions = {event["summary_session"]} if "summary_session" in event else set()
     if omitted:
         # Keep the original summary's session even when rebuild drops some inputs.
         sessions.update(omitted[ident] for ident in targets if ident in omitted)
@@ -396,6 +437,7 @@ def apply_compact(db: sqlite3.Connection, event: dict, *, check_writer=None, omi
             """UPDATE db_meta SET epoch=max(epoch, ?), compact_count=(
                    SELECT count(DISTINCT json_extract(event_json, '$.compact_no')) FROM applied_events
                    WHERE json_extract(event_json, '$.event')='compact'
+                     AND json_type(event_json, '$.resummarized') IS NULL
                      AND json_extract(event_json, '$.db_n')=?)""",
             (event["epoch"], event["db_n"]),
         )

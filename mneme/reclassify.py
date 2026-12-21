@@ -125,6 +125,9 @@ def _apply(root, local, top, undo, *, forget=None, undo_reason=None):
                         if event is None or event["action"] != action or event["reason"] != reason:
                             event = ingest._new_event("reclassify", lease, number, target_id=ident,
                                                       reason=reason, action=action)
+                            summary_id, = db.execute("SELECT summary_id FROM records WHERE id=?", (ident,)).fetchone()
+                            if summary_id:
+                                event["resummarize"] = summary_id
                             ingest._append_event(root, local, event, check)
                         if not db.execute("SELECT 1 FROM applied_events WHERE id=?", (event["id"],)).fetchone():
                             store.apply_correction(db, event)
@@ -255,8 +258,8 @@ def forget_main(argv):
                        "Some records are pending ingest. Retry after the next ingest.")
             print(f"mneme forget: {message}", file=sys.stderr)
         if compacted:
-            message = ("이미 압축된 기록은 기존 요약에 남아 있습니다." if ko else
-                       "Some hidden records were already compacted and are still reflected in existing summaries.")
+            message = ("이미 압축된 기록은 요약에 남아 있습니다. mneme compact --resummarize로 다시 만들 수 있습니다." if ko else
+                       "Hidden records remain in summaries. Run mneme compact --resummarize to preview rebuilding them.")
             print(f"mneme forget: {message}", file=sys.stderr)
         return int(bool(unhandled))
     except (ValueError, OSError, sqlite3.Error) as error:

@@ -194,7 +194,7 @@ def _dump(path: Path) -> tuple:
                 db.execute("SELECT target_id, reason FROM exclusions ORDER BY target_id").fetchall()
                 if store.has_exclusions(db) else [],
                 store.project_aliases(db),
-                store.summary_alias_sources(db),
+                store.summary_alias_sources(db), store.resummary_events(db),
                 db.execute("SELECT * FROM outputs ORDER BY session_id, root, path").fetchall(),
                 db.execute("SELECT * FROM dispatches ORDER BY session_id, content_sha256, created_at").fetchall())
 

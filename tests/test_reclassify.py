@@ -172,3 +172,35 @@ def test_skip_legacy_archive(trees, monkeypatch, capsys):
     assert json.loads(output.out)["reasons"]["external_import"]["examples"] == [copy]
     unhandled = ", ".join(sorted([missing, archived, original]))
     assert output.err == f"mneme reclassify: could not undo {unhandled}\n"
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_reclassify_marks_compacted_copy_and_undo(trees, monkeypatch, capsys, legacy):
+    text = "fake shared content for reclassification " * 8
+    add(text, "user")
+    copy = add(text, turn="external-import-turn-1")
+    assert ingest.ingest_once()["ingested"] == 2
+    monkeypatch.setattr(compact, "_call", lambda config, prompt: '{"summary":"fake","work_style":""}')
+    assert main(["compact", "--force"]) == 0
+    with monkeypatch.context() as patch:
+        if legacy:
+            append = ingest._append_event
+
+            def old_append(root, local, event, check):
+                event.pop("resummarize")
+                append(root, local, event, check)
+
+            patch.setattr(ingest, "_append_event", old_append)
+        assert main(["reclassify", "--apply"]) == 0
+    capsys.readouterr()
+    assert main(["compact", "--resummarize"]) == 0
+    assert json.loads(capsys.readouterr().out)["targets"] == 1
+    if legacy:
+        assert main(["compact", "--auto"]) == 0
+        assert "skipped" in json.loads(capsys.readouterr().out)
+    assert main(["compact", "--resummarize", "--apply"]) == 0
+    assert main(["reclassify", "--undo", copy]) == 0
+    capsys.readouterr()
+    assert main(["compact", "--resummarize"]) == 0
+    assert json.loads(capsys.readouterr().out)["targets"] == 2
+    assert not ops.rebuild(None, False)["differs"]

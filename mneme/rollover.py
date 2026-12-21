@@ -33,7 +33,7 @@ def due(db, path: Path) -> str | None:
     """02 판정 우선순위 2: 로컬 작업 DB 본체 크기 초과 또는 유효 compact 건수 ≥ max_compact."""
     size_limit, count, limit = db.execute(
         "SELECT max_size_bytes, compact_count, max_compact FROM db_meta").fetchone()
-    if db.execute("SELECT count(*) FROM records WHERE kind='record'").fetchone() == (0,):
+    if db.execute("SELECT count(*) FROM records").fetchone() == (0,):
         return None  # 빈 DB에서 전환하지 않는다: 빈 파일 연쇄 생성 금지
     if path.stat().st_size > size_limit:  # 정확히 한도면 전환하지 않는다
         return "size"

@@ -218,6 +218,7 @@ def _decode(line: Line) -> None:
                     store.change_alias({}, item.get("old"), item["new"])
                 case "reclassify":
                     if (not _matches(UUID7, item.get("target_id")) or item.get("action") not in ("exclude", "include")
+                            or ("resummarize" in item and not _matches(UUID7, item["resummarize"]))
                             or item.get("reason") not in store.EXCLUSION_REASONS):
                         raise ValueError("Invalid correction event")
                 case "compact":
@@ -229,12 +230,14 @@ def _decode(line: Line) -> None:
                             or not _matches(UUID7, summary["id"]) or not _timestamp(summary["created_at"])
                             or not _text(summary["content"], 65536) or not _integer(summary["token_count"])
                             or not isinstance(summary["meta_json"], dict)
-                            or not isinstance(targets, list) or not targets
+                            or not isinstance(targets, list)
                             or len(set(map(str, targets))) != len(targets)
                             or not all(_matches(UUID7, ident) for ident in targets)
                             or item.get("multi_session", True) is not True):
                         raise ValueError("Invalid compact event")
                     store.summary_metadata(summary["meta_json"])
+                    if not store.is_resummary(item) and not targets:
+                        raise ValueError("Missing compact targets")
                 case "rollover":
                     if (item.get("next_db_n") != item["db_n"] + 1 or not _integer(item.get("max_compact"), 1)
                             or not _integer(item.get("max_size_bytes"), 1)

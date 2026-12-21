@@ -145,6 +145,11 @@ def _core_bytes(content: str) -> int:
 
 def _summaries(db, number: int, session: str | None, *, legacy_style: bool = False) -> list[dict]:
     where, params = _scope(session)
+    if session is not None:
+        # A replacement may belong to another session (or none) after hiding the last original.
+        where += """ AND NOT EXISTS (
+            SELECT 1 FROM records newer WHERE newer.kind='summary'
+              AND instr(',' || newer.supersedes || ',', ',' || summary.id || ',') > 0)"""
     style_column = "NULL AS work_style" if legacy_style else "work_style"
     # D32 ④: 프로젝트 순서는 보이는 최신 원본의 시각(묶인 원본과 (기타)의 project 없는 원본 포함).
     rows = db.execute(f"""

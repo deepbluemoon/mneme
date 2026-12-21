@@ -483,7 +483,7 @@ def _scope(rows: list[dict], *carried: dict | None) -> set:
     return {r["session_id"] for r in rows} | {row["session_id"] for row in carried if row is not None}
 
 
-def summarize(config: Config, groups: dict, prior: dict, style_row: dict | None):
+def summarize(config: Config, groups: dict, prior: dict, style_row: dict | None, *, rebuild=False):
     """프로젝트마다 이번 구간을 요약해 이어 붙이고, orchestrator를 뺀 입력으로 작업 방식 지침을 갱신한다.
 
     요약이 원본보다 짧지 않은 프로젝트는 이번 회차에서 빼고 원본으로 남긴다. 모두 빠지면 보류한다.
@@ -493,23 +493,44 @@ def summarize(config: Config, groups: dict, prior: dict, style_row: dict | None)
     done = []
     for label, rows in groups.items():
         before = prior.get(label)
-        head, previous = _project_input(label, before, config.lang)
-        dates = sorted(r["work_date"] for r in rows)
-        period = f"{dates[0]}~{dates[-1]}"
+        carried = None if rebuild else before
+        body = None
+        # Keep the original compact periods, but regenerate each from visible records only.
+        periods = {}
+        for row in rows:
+            periods.setdefault(row.get("summary_id") if rebuild else None, []).append(row)
+        if rebuild and before.get("order"):
+            periods = {i: periods.get(i) for i in before["order"] if i in periods or i in before["reuse"]}
         try:
-            section = _map_reduce(config, rows, head, previous,
-                                  _final_parse(sum(r["token_count"] for r in rows), config.period, period=period))
+            for ident, members in periods.items():
+                if members is None:
+                    heading, section = before["reuse"][ident].split("\n", 1)
+                    body = _append(config, body, heading[4:], section)
+                    continue
+                head, previous = _project_input(label, None if rebuild else carried, config.lang)
+                dates = sorted(r["work_date"] for r in members)
+                period = f"{dates[0]}~{dates[-1]}"
+                size = sum(r["token_count"] for r in members)
+                try:
+                    section = _map_reduce(config, members, head, previous,
+                                          _final_parse(size, config.period, period=period))
+                except Held as held:
+                    if not rebuild or str(held) != NOT_SHORTER:
+                        raise
+                    section = ("원본 그대로" if config.lang == "ko" else "Original records") + "\n" + "\n".join(
+                        "- " + r["content"].replace("\n", "\n  ") for r in members)
+                body = _append(config, body if rebuild else carried and carried["content"], period, section)
         except Held as held:
-            if str(held) != NOT_SHORTER:
+            if rebuild or str(held) != NOT_SHORTER:
                 raise
             continue
-        done.append({"project": label, "rows": rows, "supersedes": before["ids"] if before else [],
+        done.append({"project": label, "rows": rows, "period_ids": list(periods), "supersedes": before["ids"] if before else [],
                      "alias_sources": before["alias_sources"] if before else {},
-                     "content": _append(config, before and before["content"], period, section),
-                     "scope": _scope(rows, before)})
+                     "content": body or ("없음" if config.lang == "ko" else "None"),
+                     "scope": _scope(rows, before if not rebuild or before.get("reuse") else None)})
     if not done:
         raise Held(NOT_SHORTER)
-    rows, previous = _style_input([r for item in done for r in item["rows"]], previous_style)
+    rows, previous = _style_input([] if rebuild else [r for item in done for r in item["rows"]], previous_style)
     style = (_map_reduce(config, rows, PROMPTS[config.lang]["style"], previous, _style_parse(previous_style))
              if rows else previous_style)
     if style:  # 지침은 첫 summary에 싣는다. 지침의 출처 세션까지 그 summary의 범위에 넣는다.
@@ -526,13 +547,14 @@ def _short(text: str) -> str:
     return (text.strip().splitlines() or [text])[0][:SHORT_CHARS]
 
 
-def _plan(db, config: Config, root: Path, local: Path, number: int, *, auto: bool, force: bool):
-    rows = [dict(zip(("id", "created_at", "actor", "session_id", "content", "token_count", "project", "work_date"),
+def _originals(db, condition, params=()):
+    return [dict(zip(("id", "created_at", "actor", "session_id", "content", "token_count", "project", "work_date", "summary_id"),
                      row)) for row in db.execute(
-        f"""SELECT id, created_at, actor, session_id, content, token_count, project, work_date FROM records
-           WHERE kind='record' AND compacted=0 AND {store.visible(db)} ORDER BY created_at DESC, id DESC""")]
-    aliases = store.project_aliases(db)
-    raw_total = sum(row["token_count"] for row in rows)
+        f"""SELECT id, created_at, actor, session_id, content, token_count, project, work_date, summary_id FROM records
+           WHERE kind='record' AND {condition} AND {store.visible(db)} ORDER BY created_at DESC, id DESC""", params)]
+
+
+def _prepare(rows, aliases):
     for row in rows:
         if row["project"] in aliases:
             name = aliases[row["project"]]
@@ -540,6 +562,103 @@ def _plan(db, config: Config, root: Path, local: Path, number: int, *, auto: boo
         if row["actor"] == "orchestrator":  # 자동 기준도 줄인 양으로 센다
             row["content"] = _short(row["content"])
             row["token_count"] = _stored_tokens(row["content"])
+
+
+def _resummary_plan(db, root, number, project, *, auto=False, check_only=False):
+    """Follow summary IDs, including merged aliases. Never feed old summary text to the model."""
+    aliases = store.project_aliases(db)
+    project = aliases.get(project, project)
+    markers, resolved, parents, locations = {}, {}, {}, {}
+    with ExitStack() as stack:
+        databases = {number: db}
+        for n in range(number - 1, -1, -1):
+            path = root / f"agent{n}.db"
+            if path.is_symlink() or not path.is_file():
+                continue
+            databases[n] = stack.enter_context(_read_only(root, n))
+        for source in databases.values():
+            for event in store.resummary_events(source):
+                if event["event"] == "reclassify" and "resummarize" in event:
+                    markers[event["id"]] = event
+                elif event["event"] == "compact" and "resummarized" in event:
+                    resolved[event["summary"]["id"]] = event
+        if not markers:
+            return {}, {}
+        heads, sections = [], {}
+        for n, source in sorted(databases.items()):
+            sources = store.summary_alias_sources(source)
+            for ident, label, prev, content, session in source.execute(
+                    "SELECT id, project, supersedes, content, session_id FROM records WHERE kind='summary' ORDER BY compact_no"):
+                if auto:
+                    parts = re.split(r"(?m)(?=^### \d{4}-\d{2}-\d{2}~\d{4}-\d{2}-\d{2}\n)", content)[1:]
+                    if ident in resolved:
+                        ids = resolved[ident].get("period_ids", [])
+                        for marker in resolved[ident]["resummarized"]:
+                            if marker in markers:
+                                sections[markers[marker]["resummarize"]] = None
+                        for key in ids:
+                            sections.pop(key, None)
+                        if len(parts) == len(ids):
+                            sections.update(zip(ids, (part.rstrip() for part in parts)))
+                    elif parts:
+                        sections[ident] = parts[-1].rstrip()
+                locations[ident] = n
+                parents[ident] = set(prev.split(",") if prev else ()) | set(filter(None, sources.get(ident, {}).values()))
+                if n >= number - 1:
+                    heads.append(dict(id=ident, project=label or OTHER, alias_sources=sources.get(ident, {}),
+                                      session_id=session, content=""))
+        groups, prior = {}, {}
+        for label, before in _by_project(heads, aliases).items():
+            if project is not None and label != project:
+                continue
+            todo = set(before["ids"]) | set(filter(None, before["alias_sources"].values()))
+            chain, handled = set(), set()
+            while todo:
+                ident = todo.pop()
+                chain.add(ident)
+                handled.update(resolved.get(ident, {}).get("resummarized", ()))
+                todo.update(parents.get(ident, set()) - chain)
+            # Compare the last applied visibility with the latest correction for each original.
+            baseline, current = {}, {}
+            for key, event in markers.items():
+                if event["resummarize"] in chain:
+                    (baseline if key in handled else current)[event["target_id"]] = event["action"]
+            changed = {i for i, action in current.items() if baseline.get(i, "include") != action}
+            pending = sorted(i for i, e in markers.items() if i not in handled and e["target_id"] in changed
+                             and (not auto or not e.get("legacy")))
+            if not pending:
+                continue
+            if check_only:
+                return {label: []}, {}
+            if not chain <= locations.keys():
+                raise Held("previous_snapshot_unavailable")
+            affected = {markers[i]["resummarize"] for i in pending}
+            targets = affected if auto else chain
+            rows = []
+            for n in {locations[i] for i in targets}:
+                source = databases[n]
+                if n != number:
+                    store.verify_snapshot_connection(source, n, archived=True)
+                rows.extend(_originals(source, "summary_id IN (SELECT value FROM json_each(?))",
+                                       (json.dumps(sorted(targets)),)))
+            _prepare(rows, aliases)
+            groups[label] = sorted(rows, key=lambda r: (r["created_at"], r["id"]))
+            reuse = {}
+            if auto:
+                for key in locations:
+                    if key in chain and key not in resolved and key not in affected:
+                        if key not in sections:
+                            raise Held("summary_period_unavailable")
+                        if sections[key]:
+                            reuse[key] = sections[key]
+            prior[label] = dict(before, resummarized=pending, reuse=reuse, order=list(locations) if auto else [])
+        return groups, prior
+
+
+def _plan(db, config: Config, root: Path, local: Path, number: int, *, auto: bool, force: bool):
+    rows = _originals(db, "compacted=0")
+    raw_total = sum(row["token_count"] for row in rows)
+    _prepare(rows, store.project_aliases(db))
     total = sum(r["token_count"] for r in rows)
     first = auto and bool(rows) and raw_total >= config.first_min and not _has_summary(db, root, local, number)
     if auto and not first and total <= config.threshold:
@@ -714,7 +833,8 @@ def _attach_outputs(db, rows: list[dict]) -> None:
     start, = db.execute(
         """SELECT max(created_at) FROM records WHERE summary_id IN (
                SELECT id FROM records WHERE kind='summary'
-                 AND compact_no = (SELECT max(compact_no) FROM records WHERE kind='summary')
+                 AND compact_no = (SELECT max(compact_no) FROM records WHERE kind='summary'
+                                   AND id IN (SELECT summary_id FROM records WHERE compacted=1))
            )"""
     ).fetchone()
     for session, root, path, edits, deleted_at in db.execute(
@@ -785,14 +905,15 @@ def _read_only(local: Path, number: int):
     return closing(sqlite3.connect((local / f"agent{number}.db").absolute().as_uri() + "?mode=ro", uri=True))
 
 
-def _retry_wait(config: Config, local: Path, number: int, target_tokens: int) -> dict | None:
+def _retry_wait(config: Config, local: Path, number: int, target_tokens: int, *, rebuild=False) -> dict | None:
     """보류 뒤 다음 시도 조건을 아직 못 채웠으면 그 보류 기록을 돌려준다.
 
     다른 DB의 보류는 적용하지 않는다. summary_not_shorter는 실패가 아니라 입력이 작은 것이라
     시간 대신 정착 대상 토큰이 보류 때보다 늘면 다시 돈다. 그 밖의(구형 포함) 보류는 시간을 기다린다.
     """
     try:
-        status = json.loads((local / "compact-status.json").read_text(encoding="utf-8"))
+        filename = "resummary-status.json" if rebuild else "compact-status.json"
+        status = json.loads((local / filename).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     if not isinstance(status, dict) or not isinstance(status.get("held"), str):
@@ -801,7 +922,7 @@ def _retry_wait(config: Config, local: Path, number: int, target_tokens: int) ->
     if type(db_n) is not int or db_n != number:
         return None
     held_tokens = status.get("target_tokens")
-    if status["held"] == NOT_SHORTER and type(held_tokens) is int:
+    if status["held"] == NOT_SHORTER and type(held_tokens) is int and not rebuild:
         return status if target_tokens <= held_tokens else None
     try:
         held_at = datetime.fromisoformat(status["at"].replace("Z", "+00:00"))
@@ -842,12 +963,32 @@ def _precheck(config: Config, root: Path, local: Path, number: int, device_id: s
         count, limit = db.execute("SELECT compact_count, max_compact FROM db_meta").fetchone()
         if count >= limit:
             return None
+        try:
+            if _resummary_plan(db, root, number, None, auto=True, check_only=True)[0]:
+                return None
+        except sqlite3.Error:
+            return None
         _, plan, _ = _plan(db, config, root, local, number, auto=True, force=False)
         return _waiting(config, local, number, plan)
 
 
-def _record_status(local: Path, result: dict) -> None:
-    lock.write_json(local / "compact-status.json", {"at": utc_now(), **result})
+def resummary_hint(db, root, number, project=None):
+    try:
+        groups, _ = _resummary_plan(db, root, number, project, auto=True)
+        if _target_tokens(_targets(groups)) <= _env_int("MNEME_RESUMMARIZE_AUTO_MAX", 20000):
+            return {}
+    except (sqlite3.Error, ValueError):
+        return {}  # Unreadable resummary state should not prevent status or ordinary compact previews.
+    except Held:
+        pass
+    command = "mneme compact --resummarize --apply"
+    lang = resolve_language(persist=False)
+    return {"resummarize_hint": f"{command} 필요" if lang == "ko" else f"Run {command} manually."}
+
+
+def _record_status(local: Path, result: dict, *, rebuild=False) -> None:
+    filename = "resummary-status.json" if rebuild else "compact-status.json"
+    lock.write_json(local / filename, {"at": utc_now(), **result})
 
 
 @contextmanager
@@ -875,7 +1016,7 @@ def _heartbeat(check_writer, interval: float):
 
 # ---- 실행 ----
 
-def compact_once(*, auto=False, dry_run=False, force=False) -> tuple[dict, int]:
+def compact_once(*, auto=False, dry_run=False, force=False, resummarize=False, project=None) -> tuple[dict, int]:
     if auto and (capture_disabled() or os.environ.get("MNEME_COMPACT") == "off"):
         return {"skipped": "disabled"}, 0
     config = Config.from_env()
@@ -897,7 +1038,15 @@ def compact_once(*, auto=False, dry_run=False, force=False) -> tuple[dict, int]:
         if number is None or not (local / f"agent{number}.db").is_file():
             return {"skipped": "no_db"}, 0
         if dry_run:
-            return _dry_run(config, root, local, number, auto=auto, force=force), 0
+            with _read_only(local, number) as db:
+                hint = resummary_hint(db, root, number, project)
+                if resummarize or auto:
+                    groups, _ = _resummary_plan(db, root, number, project, auto=auto)
+                    if groups or resummarize:
+                        sizes = {label: _target_tokens(rows) for label, rows in groups.items()}
+                        return {"dry_run": True, "db_n": number, "projects": len(groups), "project_tokens": sizes,
+                                "targets": sum(map(len, groups.values())), "target_tokens": sum(sizes.values()), **hint}, 0
+            return {**_dry_run(config, root, local, number, auto=auto, force=force), **hint}, 0
         device_id = ingest._device_id(root, local)
         if auto and (skipped := _precheck(config, root, local, number, device_id)):
             return skipped, 0
@@ -905,7 +1054,8 @@ def compact_once(*, auto=False, dry_run=False, force=False) -> tuple[dict, int]:
             lease, check_lease = stack.enter_context(lock.acquire(root, local, number, device_id))
         except (OSError, ValueError):
             return {"skipped": "writer_busy"}, 0
-        return _run(config, root, local, number, lease, check_lease, auto=auto, force=force)
+        return _run(config, root, local, number, lease, check_lease, auto=auto, force=force,
+                    resummarize=resummarize, project=project)
 
 
 def _dry_run(config, root, local, number, *, auto, force) -> dict:
@@ -960,7 +1110,7 @@ def _dry_run(config, root, local, number, *, auto, force) -> dict:
     return result
 
 
-def _run(config, root, local, number, lease, check_lease, *, auto, force):
+def _run(config, root, local, number, lease, check_lease, *, auto, force, resummarize, project):
     def check_writer():
         check_lease()
         if store.active_number(root) != number:
@@ -986,21 +1136,42 @@ def _run(config, root, local, number, lease, check_lease, *, auto, force):
                 result["rollover"] = moved
             _record_status(local, result)
             return result, 0
-        total, plan, _ = _plan(db, config, root, local, number, auto=auto, force=force)
-        if auto and (skipped := _waiting(config, local, number, plan)):
-            return skipped, 0  # 복구·전환을 마친 뒤 새 요약 직전에 대기 조건을 다시 본다
-        if isinstance(plan, str):
-            return {"skipped": plan}, 0
-        try:
-            prior, style = _prior(root, number, db, _labels(plan))
-            groups = _groups(plan, config, prior)
-            _attach_outputs(db, _targets(groups))
-            with _heartbeat(check_writer, max(1.0, lease.ttl / 6)):
-                done, style = summarize(config, groups, prior, style)
-        except Held as held:
-            outcome = _held(config, str(held), number, total, _target_tokens(plan))
-            _record_status(local, outcome)
-            return outcome, 1
+        rebuild = False
+        if resummarize or (auto and not _retry_wait(config, local, number, 0, rebuild=True)):
+            total = 0
+            try:
+                groups, prior = _resummary_plan(db, root, number, project, auto=auto)
+                if resummarize and not groups:
+                    return {"skipped": "no_resummarization_needed"}, 0
+                plan = _targets(groups)
+                total = _target_tokens(plan)
+                if groups and (not auto or total <= _env_int("MNEME_RESUMMARIZE_AUTO_MAX", 20000)):
+                    _, style = _prior(root, number, db, set(groups))
+                    with _heartbeat(check_writer, max(1.0, lease.ttl / 6)):
+                        done, style = summarize(config, groups, prior, style, rebuild=True)
+                    rebuild = True
+            except (Held, sqlite3.Error) as held:
+                reason = str(held) if isinstance(held, Held) else "previous_snapshot_unavailable"
+                outcome = _held(config, reason, number, total, total)
+                _record_status(local, outcome, rebuild=True)
+                if resummarize:
+                    return outcome, 1
+        if not rebuild:
+            total, plan, _ = _plan(db, config, root, local, number, auto=auto, force=force)
+            if auto and (skipped := _waiting(config, local, number, plan)):
+                return skipped, 0
+            if isinstance(plan, str):
+                return {"skipped": plan}, 0
+            try:
+                prior, style = _prior(root, number, db, _labels(plan))
+                groups = _groups(plan, config, prior)
+                _attach_outputs(db, _targets(groups))
+                with _heartbeat(check_writer, max(1.0, lease.ttl / 6)):
+                    done, style = summarize(config, groups, prior, style)
+            except Held as held:
+                outcome = _held(config, str(held), number, total, _target_tokens(plan))
+                _record_status(local, outcome)
+                return outcome, 1
         check_writer()
         # D32 ①: 한 회차의 프로젝트별 summary는 같은 compact_no를 쓴다. 이벤트는 프로젝트마다 한 줄.
         compact_no = (db.execute("SELECT max(compact_no) FROM records").fetchone()[0] or 0) + 1
@@ -1017,11 +1188,16 @@ def _run(config, root, local, number, lease, check_lease, *, auto, force):
             summary = {"id": uuid7(), "created_at": utc_now(), "content": item["content"],
                        "token_count": _stored_tokens(item["content"]), "meta_json": meta}
             extra = {"multi_session": True} if item["multi_session"] else {}
+            if rebuild:
+                extra["period_ids"] = item["period_ids"]
+                extra["resummarized"] = prior[item["project"]]["resummarized"]
+                if not item["multi_session"]:
+                    extra["summary_session"] = next(iter(item["scope"]))
             event = ingest._new_event("compact", lease, number, compact_no=compact_no, summary=summary,
-                                      compacted=[r["id"] for r in item["rows"]], **extra)
+                                      compacted=[] if rebuild else [r["id"] for r in item["rows"]], **extra)
             if len(json.dumps(event, separators=(",", ":")).encode()) + 1 > MAX_LINE:
                 outcome = _held(config, "event_too_large", number, total, _target_tokens(plan))  # MAX_TARGETS로 막지만 마지막 확인
-                _record_status(local, outcome)
+                _record_status(local, outcome, rebuild=rebuild)
                 return outcome, 1
             events.append(event)
         for event in events:
@@ -1034,7 +1210,7 @@ def _run(config, root, local, number, lease, check_lease, *, auto, force):
         # 02: 발행 직후 크기·횟수를 다시 판정한다.
         if (moved := rollover.maybe_rollover(db, root, local, number, lease, check_lease)) is not None:
             outcome["rollover"] = moved
-        _record_status(local, outcome)
+        _record_status(local, outcome, rebuild=rebuild)
         return outcome, 0
 
 
@@ -1043,9 +1219,20 @@ def compact_main(argv) -> int:
     parser.add_argument("--auto", action="store_true", help="기준(D9)을 넘었을 때만 돈다")
     parser.add_argument("--dry-run", action="store_true", help="대상과 조각만 보여 준다. 자동 기준은 --auto와 함께 사용")
     parser.add_argument("--force", action="store_true", help="정착 구간·최신 보존분 없이 미압축 원본 전체")
+    parser.add_argument("--resummarize", action="store_true", help="정정된 원본의 요약을 다시 만든다 (기본 미리보기)")
+    parser.add_argument("--project", help="다시 요약할 프로젝트")
+    parser.add_argument("--apply", action="store_true", help="다시 요약한 결과 저장")
     args = parser.parse_args(argv)
+    if (args.apply or args.project is not None) and not args.resummarize:
+        parser.error("--apply and --project require --resummarize")
+    if args.resummarize and (args.force or args.auto or (args.apply and args.dry_run)):
+        parser.error("use --resummarize [--project P] [--apply]")
+
     try:
-        result, code = compact_once(auto=args.auto, dry_run=args.dry_run, force=args.force)
+        result, code = compact_once(auto=args.auto, dry_run=args.dry_run or (args.resummarize and not args.apply),
+                                    force=args.force, resummarize=args.resummarize, project=args.project)
+    except Held as held:
+        result, code = {"held": str(held)}, 1
     except (OSError, ValueError, sqlite3.Error) as error:
         print(f"mneme compact: {type(error).__name__}", file=sys.stderr)
         return 1

@@ -1,4 +1,6 @@
 import json
+import sqlite3
+from contextlib import closing
 from dataclasses import asdict
 
 import pytest
@@ -55,6 +57,18 @@ def test_status_after_ingest_reads_snapshot_and_local_state(paths, capsys):
     assert "스냅샷 agent0.db" in human and "대기 1  격리 1" in human
     assert main(["status", "--json"]) == 0
     assert json.loads(capsys.readouterr().out) == status
+
+
+def test_status_omits_resummary_hint_with_a_corrupt_event(paths, capsys):
+    _, _, local = paths
+    assert ingest_once()["published"] == 1
+    with closing(sqlite3.connect(local / "agent0.db")) as db, db:
+        db.execute("PRAGMA ignore_check_constraints = ON")
+        db.execute("INSERT INTO applied_events VALUES (?, ?)", ("broken", '{"event":"reclassify"'))
+    assert main(["status", "--json"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["active_db"] == 0
+    assert "resummarize_hint" not in result
 
 
 def test_capture_recognizes_installed_hooks_without_writing_settings(paths, capsys):

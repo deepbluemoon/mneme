@@ -1,6 +1,6 @@
 [project]
 name = "mneme"
-version = "0.1.3"
+version = "0.1.4"
 description = "Personal context across coding agents: capture, compact, and re-inject your prompts locally"
 readme = "README.md"
 license = "MIT"
