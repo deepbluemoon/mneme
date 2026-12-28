@@ -19,6 +19,10 @@ mneme는 AI 코딩 에이전트가 세션이 바뀌어도 맥락을 유지하게
 
 **웹사이트:** [deepbluemoon.github.io/mneme/ko](https://deepbluemoon.github.io/mneme/ko/)
 
+<br>
+
+<img src="assets/mneme-demo-ko.gif" width="820" alt="mneme 데모: Claude Code에서 Codex로 전환해도 프로젝트 맥락을 다시 설명하지 않는 모습">
+
 </div>
 
 ## 30초 설치
