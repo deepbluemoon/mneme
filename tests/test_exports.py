@@ -113,6 +113,26 @@ def test_broken_conversation_counts_error_and_continues(storage, tmp_path):
     assert exports.import_export(_zip(tmp_path / "b.zip", "{not json"), "claude-ai")["errors"] == 1
 
 
+@pytest.mark.parametrize("parent", ["missing", "leaf", 3])
+def test_broken_chatgpt_branch_does_not_import_partial_prompts(storage, tmp_path, parent):
+    broken = {"id": "broken", "current_node": "leaf",
+              "mapping": dict([_node("leaf", parent, "user", "partial")])}
+    path = _zip(tmp_path / "c.zip", [broken] + _chatgpt())
+    stats = exports.import_export(path, "chatgpt")
+    assert (stats["conversations"], stats["errors"], stats["accepted"]) == (2, 1, 2)
+    assert {row["session_id"] for row in _inbox(storage[0])} == {"chatgpt:conv-1"}
+
+
+@pytest.mark.parametrize("node", [None, "missing"])
+def test_missing_chatgpt_current_node_reports_import_error(storage, tmp_path, capsys, node):
+    from mneme.importer import import_main
+    data = _chatgpt()
+    data[0]["current_node"] = node
+    path = _zip(tmp_path / "c.zip", data)
+    assert import_main(["chatgpt", str(path), "--dry-run"]) == 1
+    assert json.loads(capsys.readouterr().out)["errors"] == 1
+
+
 @pytest.mark.parametrize("member", ["../evil.txt", "/etc/evil", "a/../../evil", "C:/evil"])
 def test_zip_slip_archive_is_refused(storage, tmp_path, member):
     root, _ = storage

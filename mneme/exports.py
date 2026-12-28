@@ -75,14 +75,18 @@ def _chatgpt(conversation: dict):
     mapping, node = conversation.get("mapping"), conversation.get("current_node")
     if not isinstance(ident, str) or not isinstance(mapping, dict):
         raise ValueError("invalid ChatGPT conversation")
+    if mapping and node is None:
+        raise ValueError("missing ChatGPT current node")
     path, seen = [], set()
-    while isinstance(node, str) and node in mapping and node not in seen:  # current_node 경로만
+    while node is not None:  # current_node 경로만
+        if not isinstance(node, str) or node in seen or not isinstance(mapping.get(node), dict):
+            raise ValueError("invalid ChatGPT conversation path")
         seen.add(node)
         path.append(mapping[node])
-        node = mapping[node].get("parent") if isinstance(mapping[node], dict) else None
+        node = mapping[node].get("parent")
     fallback = _time(conversation.get("create_time"))
     for index, item in enumerate(reversed(path)):
-        message = item.get("message") if isinstance(item, dict) else None
+        message = item.get("message")
         if not isinstance(message, dict) or (message.get("author") or {}).get("role") != "user":
             continue
         content, meta = message.get("content") or {}, message.get("metadata") or {}
